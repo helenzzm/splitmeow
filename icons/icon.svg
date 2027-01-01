@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="116" fill="#0f766e"/>
+  <!-- Cute minimalist cat silhouette with split receipt lines -->
+  <path d="M132 208L154 114c4-16 24-21 35-9l52 55c10-2 20-2 30 0l52-55c11-12 31-7 35 9l22 94c14 24 22 52 22 82 0 74-64 128-146 128S110 364 110 290c0-30 8-58 22-82z" fill="#ffffff" fill-opacity="0.95"/>
+  <!-- Split center accent line -->
+  <path d="M256 184v208" stroke="#ccfbf1" stroke-width="10" stroke-linecap="round" stroke-dasharray="14 14"/>
+  <!-- Cat eyes -->
+  <circle cx="204" cy="272" r="15" fill="#0f766e"/>
+  <circle cx="308" cy="272" r="15" fill="#0f766e"/>
+  <!-- Cat nose & smile -->
+  <path d="M244 304h24l-12 14-12-14z" fill="#14b8a6"/>
+  <path d="M226 330c10 12 22 12 30 2 8 10 20 10 30-2" stroke="#0f766e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Subtle whiskers -->
+  <path d="M140 296h34M144 322h32M338 296h34M336 322h32" stroke="#5eead4" stroke-width="8" stroke-linecap="round"/>
+</svg>

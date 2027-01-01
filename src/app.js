@@ -1,0 +1,869 @@
+import {
+  CURRENCIES,
+  toCents,
+  formatCents,
+  computeSplits,
+  calculateNetBalances,
+  simplifyDebts,
+  getUserExpenseDelta,
+  settleSingleExpense,
+  unsettleSingleExpense,
+  recordLedgerSettlement,
+  partitionExpensesByStatus,
+  computeOverallSummary,
+  exportLedgerToCsv,
+} from './ledger.js';
+import { LocalStorageAdapter } from './storage.js';
+import {
+  getSavedFirebaseConfig,
+  saveFirebaseConfig,
+  clearFirebaseConfig,
+  FirebaseSparkAdapter,
+} from './firebase-spark-adapter.js';
+
+const CATEGORIES = {
+  food: { label: '餐饮', icon: '🍽️' },
+  transport: { label: '交通', icon: '⛽' },
+  lodging: { label: '住宿', icon: '🏨' },
+  shopping: { label: '购物', icon: '🛍️' },
+  utilities: { label: '水电', icon: '💡' },
+  entertainment: { label: '娱乐', icon: '🎟️' },
+  other: { label: '其他', icon: '🧾' },
+};
+
+const PALETTE = ['#0f766e', '#2563eb', '#d97706', '#db2777', '#7c3aed', '#059669', '#ea580c'];
+
+const localStore = new LocalStorageAdapter();
+let cloudAdapter = null;
+let cloudUser = null;
+let state = null;
+let activeTab = 'expenses';
+let statusFilter = 'all'; // 'all' | 'unsettled' | 'settled'
+let searchQuery = '';
+let editingExpenseId = null;
+let pendingTransfer = null;
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function getActiveLedger() {
+  return state.ledgers.find((l) => l.id === state.activeLedgerId) || state.ledgers[0];
+}
+
+function getCurrentUserIdForLedger(ledger) {
+  if (cloudUser && ledger.members.some((m) => m.id === cloudUser.uid)) return cloudUser.uid;
+  if (ledger.members.some((m) => m.id === state.activeUserId)) return state.activeUserId;
+  return ledger.members[0]?.id || 'u_me';
+}
+
+async function persistLedger(ledger) {
+  await localStore.saveState(state);
+  if (cloudAdapter && cloudUser && ledger) {
+    try {
+      await cloudAdapter.saveLedger(ledger, cloudUser.uid);
+    } catch (err) {
+      showToast(`云端同步失败：${err.message}`);
+    }
+  }
+  render();
+}
+
+function renderOverallBar() {
+  const uid = cloudUser ? cloudUser.uid : state.activeUserId;
+  const summaries = computeOverallSummary(state.ledgers, uid);
+  const primary = summaries[0] || { currency: 'USD', owedToYouCents: 0, youOweCents: 0, netCents: 0 };
+  $('#overall-owed').textContent = formatCents(primary.owedToYouCents, primary.currency);
+  $('#overall-owe').textContent = formatCents(primary.youOweCents, primary.currency);
+  const netEl = $('#overall-net');
+  netEl.textContent = formatCents(primary.netCents, primary.currency, { showSign: true });
+  netEl.className = `stat-value ${primary.netCents > 0 ? 'text-pos' : primary.netCents < 0 ? 'text-neg' : ''}`;
+}
+
+function renderLedgerItem(ledger) {
+  const uid = getCurrentUserIdForLedger(ledger);
+  const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
+  const bal = balances[uid] || 0;
+  const { unsettled } = partitionExpensesByStatus(ledger.expenses);
+  const isSelected = ledger.id === state.activeLedgerId;
+  const badgeHtml =
+    bal > 0
+      ? `<span class="badge badge-pos">应收 ${formatCents(bal, ledger.currency)}</span>`
+      : bal < 0
+      ? `<span class="badge badge-neg">应付 ${formatCents(-bal, ledger.currency)}</span>`
+      : `<span class="badge badge-settled">已结清 ✓</span>`;
+
+  return `
+    <button class="group-item ${isSelected ? 'active' : ''}" data-ledger-id="${esc(ledger.id)}">
+      <span style="font-size:18px">${esc(ledger.icon)}</span>
+      <span class="group-meta">
+        <span class="group-name">${esc(ledger.name)}</span>
+        <span class="group-count">${unsettled.length > 0 ? `${unsettled.length} 笔未结清` : '无未结清账单'}</span>
+      </span>
+      ${badgeHtml}
+    </button>
+  `;
+}
+
+function renderSidebar() {
+  const directs = state.ledgers.filter((l) => l.type === 'direct');
+  const groups = state.ledgers.filter((l) => l.type === 'group');
+  $('#direct-list').innerHTML = directs.map(renderLedgerItem).join('') || '<p class="text-muted" style="padding:8px 12px;font-size:12px">暂无好友</p>';
+  $('#group-list').innerHTML = groups.map(renderLedgerItem).join('') || '<p class="text-muted" style="padding:8px 12px;font-size:12px">暂无群组</p>';
+
+  document.querySelectorAll('[data-ledger-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeLedgerId = btn.dataset.ledgerId;
+      statusFilter = 'all';
+      localStore.saveState(state);
+      render();
+    });
+  });
+}
+
+function renderHero(ledger, balances, transfers) {
+  const uid = getCurrentUserIdForLedger(ledger);
+  const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
+  const myBal = balances[uid] || 0;
+  const typeTag = ledger.type === 'direct' ? '1 对 1 好友账本' : `多人小组 · ${ledger.members.length} 人`;
+
+  $('#hero-group-title').innerHTML = `<span>${esc(ledger.icon)}</span> ${esc(ledger.name)} <span class="badge badge-neutral">${typeTag}</span>`;
+  $('#stat-unsettled-count').textContent = `${unsettled.length} 笔`;
+  $('#stat-settled-count').textContent = `${settled.length} 笔`;
+
+  const myEl = $('#stat-my-balance');
+  myEl.textContent = formatCents(myBal, ledger.currency, { showSign: true });
+  myEl.className = `stat-value ${myBal > 0 ? 'text-pos' : myBal < 0 ? 'text-neg' : ''}`;
+  $('#stat-my-label').textContent =
+    myBal > 0 ? '当前净应收' : myBal < 0 ? '当前净应付' : '已全部结清 ✓';
+
+  const settleAllBtn = $('#quick-settle-all-btn');
+  if (transfers.length > 0) {
+    settleAllBtn.style.display = 'inline-flex';
+    settleAllBtn.onclick = () => openSettleModal(transfers[0]);
+  } else {
+    settleAllBtn.style.display = 'none';
+  }
+
+  $('#perspective-pills').innerHTML = ledger.members
+    .map(
+      (m) => `
+      <button class="pill-btn ${m.id === uid ? 'active' : ''}" data-user-id="${esc(m.id)}">
+        ${esc(m.name)}
+      </button>`
+    )
+    .join('');
+
+  $('#perspective-pills').querySelectorAll('[data-user-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeUserId = btn.dataset.userId;
+      localStore.saveState(state);
+      render();
+    });
+  });
+}
+
+function renderExpenseCard(ledger, exp, memberMap, uid) {
+  const cat = CATEGORIES[exp.category] || CATEGORIES.other;
+  const payer = memberMap[exp.paidBy]?.name || '未知';
+  const delta = getUserExpenseDelta(exp, uid);
+  const isSettled = Boolean(exp.settledAt);
+  const deltaText =
+    delta > 0
+      ? `应收 ${formatCents(delta, ledger.currency)}`
+      : delta < 0
+      ? `应付 ${formatCents(-delta, ledger.currency)}`
+      : '未参与';
+  const deltaClass = isSettled ? 'text-muted' : delta > 0 ? 'text-pos' : delta < 0 ? 'text-neg' : 'text-muted';
+  const statusBadge = isSettled
+    ? `<span class="badge badge-settled">✓ 已结清 · ${esc(exp.settledAt.slice(5, 10))}</span>`
+    : `<span class="badge badge-unsettled">● 未结清</span>`;
+
+  return `
+    <div class="expense-row ${isSettled ? 'is-settled' : ''}">
+      <div class="cat-badge">${cat.icon}</div>
+      <div class="expense-main">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="expense-title">${esc(exp.title)}</span>
+          ${statusBadge}
+        </div>
+        <div class="expense-sub">
+          ${esc(exp.date)} · ${esc(payer)} 付款 · ${Object.keys(exp.splits).length} 人分摊${exp.notes ? ` · ${esc(exp.notes)}` : ''}
+        </div>
+      </div>
+      <div class="expense-right">
+        <div class="expense-total">${formatCents(exp.amountCents, ledger.currency)}</div>
+        <div class="expense-delta ${deltaClass}">${deltaText}</div>
+        <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+          ${
+            isSettled
+              ? `<button class="btn btn-secondary btn-sm" data-unsettle-exp="${esc(exp.id)}">撤回结清</button>`
+              : `<button class="btn btn-primary btn-sm" data-settle-exp="${esc(exp.id)}">标记已结清</button>`
+          }
+          <button class="btn btn-secondary btn-sm" data-edit-exp="${esc(exp.id)}">编辑</button>
+          <button class="btn btn-danger btn-sm" data-del-exp="${esc(exp.id)}">删除</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderExpensesTab(ledger) {
+  const uid = getCurrentUserIdForLedger(ledger);
+  const memberMap = Object.fromEntries(ledger.members.map((m) => [m.id, m]));
+  const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
+
+  const matchSearch = (e) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    return (
+      e.title.toLowerCase().includes(q) ||
+      (e.notes || '').toLowerCase().includes(q) ||
+      (memberMap[e.paidBy]?.name || '').toLowerCase().includes(q)
+    );
+  };
+
+  const filteredUnsettled = unsettled.filter(matchSearch);
+  const filteredSettled = settled.filter(matchSearch);
+
+  let bodyHtml = '';
+  if (statusFilter === 'all' || statusFilter === 'unsettled') {
+    bodyHtml += `
+      <div class="group-section-title">未结清账单（${filteredUnsettled.length}）</div>
+      ${
+        filteredUnsettled.length === 0
+          ? `<p class="text-muted" style="padding:12px 0;font-size:13px">🎉 当前没有未结清账单。</p>`
+          : filteredUnsettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')
+      }
+    `;
+  }
+  if (statusFilter === 'all' || statusFilter === 'settled') {
+    bodyHtml += `
+      <div class="group-section-title" style="margin-top:16px">已结清账单（${filteredSettled.length}）</div>
+      ${
+        filteredSettled.length === 0
+          ? `<p class="text-muted" style="padding:12px 0;font-size:13px">暂无已结清记录。</p>`
+          : filteredSettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')
+      }
+    `;
+  }
+
+  $('#tab-content').innerHTML = `
+    <div class="toolbar">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="pill-btn ${statusFilter === 'all' ? 'active' : ''}" data-status-filter="all">全部 (${unsettled.length + settled.length})</button>
+        <button class="pill-btn ${statusFilter === 'unsettled' ? 'active' : ''}" data-status-filter="unsettled">未结清 (${unsettled.length})</button>
+        <button class="pill-btn ${statusFilter === 'settled' ? 'active' : ''}" data-status-filter="settled">已结清 (${settled.length})</button>
+      </div>
+      <input id="exp-search" class="input" style="flex:1;min-width:160px" placeholder="搜索项目或备注..." value="${esc(searchQuery)}" />
+    </div>
+    ${bodyHtml}
+  `;
+
+  $('#tab-content').querySelectorAll('[data-status-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      statusFilter = btn.dataset.statusFilter;
+      renderExpensesTab(ledger);
+    });
+  });
+
+  $('#exp-search').addEventListener('input', (ev) => {
+    searchQuery = ev.target.value;
+    renderExpensesTab(ledger);
+    const input = $('#exp-search');
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+
+  $('#tab-content').querySelectorAll('[data-settle-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const exp = ledger.expenses.find((e) => e.id === btn.dataset.settleExp);
+      settleSingleExpense(ledger, btn.dataset.settleExp);
+      ledger.activity.unshift({
+        id: `act_${Date.now()}`,
+        summary: `已结清单笔账单「${exp?.title || ''}」`,
+        timestamp: new Date().toISOString().slice(0, 10),
+      });
+      showToast('已标记为已结清 ✓');
+      persistLedger(ledger);
+    });
+  });
+
+  $('#tab-content').querySelectorAll('[data-unsettle-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const exp = ledger.expenses.find((e) => e.id === btn.dataset.unsettleExp);
+      unsettleSingleExpense(ledger, btn.dataset.unsettleExp);
+      ledger.activity.unshift({
+        id: `act_${Date.now()}`,
+        summary: `撤回了「${exp?.title || ''}」的结清状态`,
+        timestamp: new Date().toISOString().slice(0, 10),
+      });
+      showToast('已恢复为未结清');
+      persistLedger(ledger);
+    });
+  });
+
+  $('#tab-content').querySelectorAll('[data-edit-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => openExpenseModal(btn.dataset.editExp));
+  });
+
+  $('#tab-content').querySelectorAll('[data-del-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => softDeleteExpense(btn.dataset.delExp));
+  });
+}
+
+function renderBalancesTab(ledger, balances, transfers) {
+  const memberMap = Object.fromEntries(ledger.members.map((m) => [m.id, m]));
+  const activeSettlements = ledger.settlements.filter((s) => !s.deletedAt);
+
+  const transfersHtml =
+    transfers.length === 0
+      ? `<div class="transfer-card"><span>🎉 当前所有账目已全部结清，无需转账！</span></div>`
+      : transfers
+          .map((t, idx) => `
+              <div class="transfer-card">
+                <div>
+                  <strong>${esc(memberMap[t.from]?.name || t.from)}</strong> → <strong>${esc(memberMap[t.to]?.name || t.to)}</strong>
+                  <div class="text-muted" style="font-size:12px">待结清建议转账</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <strong style="font-size:16px">${formatCents(t.amountCents, ledger.currency)}</strong>
+                  <button class="btn btn-primary btn-sm" data-settle-idx="${idx}">一键结清</button>
+                </div>
+              </div>
+            `)
+          .join('');
+
+  const membersHtml = ledger.members
+    .map((m) => {
+      const bal = balances[m.id] || 0;
+      return `
+        <div class="balance-row">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="avatar" style="background:${esc(m.color || '#0f766e')}">${esc(m.name.slice(0, 1))}</span>
+            <span>${esc(m.name)}</span>
+          </div>
+          <strong class="${bal > 0 ? 'text-pos' : bal < 0 ? 'text-neg' : 'text-muted'}">
+            ${bal > 0 ? `应收 ${formatCents(bal, ledger.currency)}` : bal < 0 ? `应付 ${formatCents(-bal, ledger.currency)}` : '已结清 ✓'}
+          </strong>
+        </div>
+      `;
+    })
+    .join('');
+
+  const settlementsHtml =
+    activeSettlements.length === 0
+      ? `<p class="text-muted" style="font-size:13px">暂无历史结清转账记录。</p>`
+      : activeSettlements
+          .slice()
+          .reverse()
+          .map(
+            (s) => `
+            <div class="balance-row">
+              <div>
+                <div style="font-size:13px">
+                  <strong>${esc(memberMap[s.fromMemberId]?.name || s.fromMemberId)}</strong> 已还给 <strong>${esc(memberMap[s.toMemberId]?.name || s.toMemberId)}</strong>
+                </div>
+                <div class="text-muted" style="font-size:12px">${esc(s.note || '结清转账')} · ${esc((s.createdAt || '').slice(0, 10))}</div>
+              </div>
+              <strong class="text-pos">${formatCents(s.amountCents, ledger.currency)}</strong>
+            </div>
+          `
+          )
+          .join('');
+
+  $('#tab-content').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h3 style="margin:0;font-size:15px">${ledger.type === 'direct' ? '1 对 1 结清方案' : '最少转账结算方案'}</h3>
+      <button id="copy-settlement-btn" class="btn btn-secondary btn-sm">复制微信/群聊文案</button>
+    </div>
+    ${transfersHtml}
+    <h3 style="margin:18px 0 8px;font-size:15px">成员净余额</h3>
+    <div>${membersHtml}</div>
+    <h3 style="margin:18px 0 8px;font-size:15px">已完成的还款记录 (${activeSettlements.length})</h3>
+    <div>${settlementsHtml}</div>
+  `;
+
+  $('#copy-settlement-btn').addEventListener('click', () => {
+    const lines = [`【${ledger.name}】结算清单`];
+    if (transfers.length === 0) lines.push('全部已结清！');
+    else transfers.forEach((t) => lines.push(`• ${memberMap[t.from]?.name} → ${memberMap[t.to]?.name}：${formatCents(t.amountCents, ledger.currency)}`));
+    navigator.clipboard?.writeText(lines.join('\n')).then(
+      () => showToast('已复制结算清单'),
+      () => showToast('请手动复制结算明细')
+    );
+  });
+
+  $('#tab-content').querySelectorAll('[data-settle-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => openSettleModal(transfers[Number(btn.dataset.settleIdx)]));
+  });
+}
+
+function renderActivityTab(ledger) {
+  const deletedExpenses = ledger.expenses.filter((e) => e.deletedAt);
+  const deletedSection =
+    deletedExpenses.length === 0
+      ? ''
+      : `
+        <div style="margin-bottom:16px;padding:12px;border-radius:12px;background:var(--warning-soft)">
+          <div style="font-weight:600;font-size:13px;margin-bottom:8px;color:var(--warning)">已删除账单（可随时恢复）</div>
+          ${deletedExpenses
+            .map(
+              (e) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0">
+                <span style="font-size:13px">${esc(e.title)} (${formatCents(e.amountCents, ledger.currency)})</span>
+                <button class="btn btn-secondary btn-sm" data-restore-exp="${esc(e.id)}">恢复</button>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+
+  const logsHtml =
+    ledger.activity.length === 0
+      ? `<p class="text-muted">暂无动态记录。</p>`
+      : ledger.activity
+          .map(
+            (a) => `
+            <div class="balance-row">
+              <span style="font-size:14px">${esc(a.summary)}</span>
+              <span class="text-muted" style="font-size:12px;white-space:nowrap">${esc(a.timestamp)}</span>
+            </div>
+          `
+          )
+          .join('');
+
+  $('#tab-content').innerHTML = `${deletedSection}${logsHtml}`;
+  $('#tab-content').querySelectorAll('[data-restore-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const exp = ledger.expenses.find((e) => e.id === btn.dataset.restoreExp);
+      if (exp) {
+        exp.deletedAt = null;
+        showToast('账单已恢复');
+        persistLedger(ledger);
+      }
+    });
+  });
+}
+
+function render() {
+  const ledger = getActiveLedger();
+  const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
+  const transfers = simplifyDebts(balances);
+
+  renderOverallBar();
+  renderSidebar();
+  renderHero(ledger, balances, transfers);
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === activeTab);
+  });
+
+  if (activeTab === 'expenses') renderExpensesTab(ledger);
+  else if (activeTab === 'balances') renderBalancesTab(ledger, balances, transfers);
+  else renderActivityTab(ledger);
+}
+
+function openSettleModal(transfer) {
+  const ledger = getActiveLedger();
+  const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
+  pendingTransfer = transfer;
+  $('#settle-modal-desc').innerHTML = `<strong>${esc(mMap[transfer.from])}</strong> 向 <strong>${esc(mMap[transfer.to])}</strong> 还款（全额结清后，未结清账单将自动标记为已结清）：`;
+  $('#settle-modal-amount').value = (transfer.amountCents / 100).toFixed(2);
+  $('#settle-modal').classList.remove('hidden');
+}
+
+function openExpenseModal(expenseId = null) {
+  const ledger = getActiveLedger();
+  const uid = getCurrentUserIdForLedger(ledger);
+  editingExpenseId = expenseId;
+  const existing = expenseId ? ledger.expenses.find((e) => e.id === expenseId) : null;
+
+  $('#exp-modal-title').textContent = existing
+    ? '编辑账单'
+    : ledger.type === 'direct'
+    ? `与 ${ledger.name} 记一笔（1 对 1）`
+    : `在「${ledger.name}」记一笔`;
+  $('#exp-title').value = existing ? existing.title : '';
+  $('#exp-amount').value = existing ? (existing.amountCents / 100).toFixed(2) : '';
+  $('#exp-date').value = existing ? existing.date : new Date().toISOString().slice(0, 10);
+  $('#exp-category').value = existing ? existing.category : 'food';
+  $('#exp-notes').value = existing ? existing.notes || '' : '';
+  $('#exp-split-mode').value = existing ? (existing.splitMode === 'full' ? 'full' : existing.splitMode) : 'equal';
+
+  const presetWrap = $('#direct-preset-wrap');
+  if (ledger.type === 'direct' && ledger.members.length === 2) {
+    presetWrap.style.display = 'block';
+    const [m0, m1] = ledger.members;
+    $('#direct-preset').innerHTML = `
+      <option value="custom">自定义（使用下方设置）</option>
+      <option value="m0_equal">${esc(m0.name)} 付款，两人均分</option>
+      <option value="m1_equal">${esc(m1.name)} 付款，两人均分</option>
+      <option value="m0_full_m1">${esc(m0.name)} 付款，${esc(m1.name)} 欠全额</option>
+      <option value="m1_full_m0">${esc(m1.name)} 付款，${esc(m0.name)} 欠全额</option>
+    `;
+    $('#direct-preset').value = 'custom';
+  } else {
+    presetWrap.style.display = 'none';
+  }
+
+  $('#exp-payer').innerHTML = ledger.members
+    .map(
+      (m) =>
+        `<option value="${esc(m.id)}" ${(existing ? existing.paidBy : uid) === m.id ? 'selected' : ''}>${esc(m.name)}</option>`
+    )
+    .join('');
+
+  renderSplitInputs(ledger, existing);
+  $('#expense-modal').classList.remove('hidden');
+}
+
+function renderSplitInputs(ledger, existing = null) {
+  const mode = $('#exp-split-mode').value;
+  const container = $('#split-members-list');
+  container.innerHTML = ledger.members
+    .map((m) => {
+      const checked = existing ? m.id in existing.splits : true;
+      const exactVal = existing && existing.splits[m.id] ? (existing.splits[m.id] / 100).toFixed(2) : '';
+      const shareVal = existing && existing.shares?.[m.id] ? existing.shares[m.id] : 1;
+      const extraInput =
+        mode === 'exact'
+          ? `<input type="number" step="0.01" min="0" class="input" style="width:110px" data-exact-for="${esc(m.id)}" value="${exactVal}" placeholder="0.00" />`
+          : mode === 'shares'
+          ? `<input type="number" step="0.5" min="0" class="input" style="width:90px" data-share-for="${esc(m.id)}" value="${shareVal}" />`
+          : mode === 'full'
+          ? `<span class="text-muted" style="font-size:12px">勾选 1 人承担全额</span>`
+          : `<span class="text-muted" style="font-size:12px">均分</span>`;
+      return `
+        <div class="split-item">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" data-part-id="${esc(m.id)}" ${checked ? 'checked' : ''} />
+            <span>${esc(m.name)}</span>
+          </label>
+          ${extraInput}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function handleSaveExpense(ev) {
+  ev.preventDefault();
+  const ledger = getActiveLedger();
+  const uid = getCurrentUserIdForLedger(ledger);
+  const title = $('#exp-title').value.trim();
+  const amountCents = toCents($('#exp-amount').value);
+  if (!title) return showToast('请输入账单名称');
+  if (!amountCents) return showToast('请输入大于 0 的有效金额');
+
+  let mode = $('#exp-split-mode').value;
+  let paidBy = $('#exp-payer').value;
+  let participantIds = [...document.querySelectorAll('[data-part-id]:checked')].map((el) => el.dataset.partId);
+  const exactCentsMap = {};
+  const sharesMap = {};
+  let fullBearerId = null;
+
+  if (ledger.type === 'direct' && ledger.members.length === 2) {
+    const preset = $('#direct-preset').value;
+    const [m0, m1] = ledger.members;
+    if (preset === 'm0_equal') { paidBy = m0.id; mode = 'equal'; participantIds = [m0.id, m1.id]; }
+    else if (preset === 'm1_equal') { paidBy = m1.id; mode = 'equal'; participantIds = [m0.id, m1.id]; }
+    else if (preset === 'm0_full_m1') { paidBy = m0.id; mode = 'full'; fullBearerId = m1.id; }
+    else if (preset === 'm1_full_m0') { paidBy = m1.id; mode = 'full'; fullBearerId = m0.id; }
+  }
+
+  if (mode === 'full' && !fullBearerId) {
+    if (participantIds.length !== 1) return showToast('全额模式请仅勾选 1 位承担人');
+    fullBearerId = participantIds[0];
+  } else if (mode === 'exact') {
+    for (const id of participantIds) {
+      const c = toCents(document.querySelector(`[data-exact-for="${id}"]`)?.value || '0', { allowZero: true });
+      if (c === null) return showToast('请检查指定金额格式');
+      exactCentsMap[id] = c;
+    }
+  } else if (mode === 'shares') {
+    for (const id of participantIds) {
+      sharesMap[id] = Number(document.querySelector(`[data-share-for="${id}"]`)?.value || 0);
+    }
+  }
+
+  let splits;
+  try {
+    splits = computeSplits({ totalCents: amountCents, mode, participantIds, exactCentsMap, sharesMap, fullBearerId });
+  } catch (err) {
+    return showToast(err.message);
+  }
+
+  const date = $('#exp-date').value || new Date().toISOString().slice(0, 10);
+  const category = $('#exp-category').value;
+  const notes = $('#exp-notes').value.trim();
+  const actorName = ledger.members.find((m) => m.id === uid)?.name || '成员';
+
+  if (editingExpenseId) {
+    const exp = ledger.expenses.find((e) => e.id === editingExpenseId);
+    if (exp) {
+      Object.assign(exp, { title, amountCents, paidBy, date, category, notes, splitMode: mode, splits, shares: sharesMap });
+      ledger.activity.unshift({
+        id: `act_${Date.now()}`,
+        summary: `${actorName} 更新了「${title}」(${formatCents(amountCents, ledger.currency)})`,
+        timestamp: new Date().toISOString().slice(0, 10),
+      });
+    }
+  } else {
+    ledger.expenses.unshift({
+      id: `exp_${Date.now()}`,
+      title,
+      category,
+      amountCents,
+      paidBy,
+      date,
+      splitMode: mode,
+      splits,
+      shares: sharesMap,
+      notes,
+      settledAt: null,
+      settledBySettlementIds: [],
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    });
+    ledger.activity.unshift({
+      id: `act_${Date.now()}`,
+      summary: `${actorName} 添加了「${title}」(${formatCents(amountCents, ledger.currency)})`,
+      timestamp: new Date().toISOString().slice(0, 10),
+    });
+  }
+
+  $('#expense-modal').classList.add('hidden');
+  showToast(editingExpenseId ? '账单已更新' : '已记账');
+  persistLedger(ledger);
+}
+
+function softDeleteExpense(id) {
+  const ledger = getActiveLedger();
+  const exp = ledger.expenses.find((e) => e.id === id);
+  if (!exp) return;
+  exp.deletedAt = new Date().toISOString();
+  ledger.activity.unshift({
+    id: `act_${Date.now()}`,
+    summary: `删除了「${exp.title}」(${formatCents(exp.amountCents, ledger.currency)})`,
+    timestamp: new Date().toISOString().slice(0, 10),
+  });
+  showToast('已移入动态日志（可随时恢复）');
+  persistLedger(ledger);
+}
+
+async function initCloudIfConfigured() {
+  const cfg = getSavedFirebaseConfig();
+  const badge = $('#cloud-status-badge');
+  if (!cfg) {
+    badge.textContent = '本地模式 ($0)';
+    return;
+  }
+  try {
+    cloudAdapter = new FirebaseSparkAdapter(cfg);
+    await cloudAdapter.init();
+    badge.textContent = 'Spark 云端待登录';
+    cloudAdapter.onAuthChange((user) => {
+      cloudUser = user;
+      if (user) {
+        badge.textContent = `已同步 · ${user.displayName || user.email}`;
+        cloudAdapter.subscribeLedgers(
+          user.uid,
+          (remoteLedgers) => {
+            if (remoteLedgers.length > 0) {
+              state.ledgers = remoteLedgers;
+              if (!state.ledgers.some((l) => l.id === state.activeLedgerId)) {
+                state.activeLedgerId = state.ledgers[0].id;
+              }
+              render();
+            }
+          },
+          (err) => showToast(`云端订阅错误：${err.message}`)
+        );
+      } else {
+        badge.textContent = 'Spark 云端（未登录）';
+      }
+    });
+  } catch (err) {
+    badge.textContent = '云端配置有误';
+    showToast(err.message);
+  }
+}
+
+async function init() {
+  state = await localStore.loadState();
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.dataset.tab;
+      render();
+    });
+  });
+
+  $('#add-expense-btn').addEventListener('click', () => openExpenseModal(null));
+  $('#fab-add-btn').addEventListener('click', () => openExpenseModal(null));
+  $('#exp-split-mode').addEventListener('change', () => renderSplitInputs(getActiveLedger()));
+  $('#expense-form').addEventListener('submit', handleSaveExpense);
+  $('#close-exp-modal').addEventListener('click', () => $('#expense-modal').classList.add('hidden'));
+
+  $('#settle-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!pendingTransfer) return;
+    const amountCents = toCents($('#settle-modal-amount').value);
+    if (!amountCents) return showToast('请输入有效结清金额');
+    const ledger = getActiveLedger();
+    const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
+    const { allSettled } = recordLedgerSettlement(ledger, {
+      fromMemberId: pendingTransfer.from,
+      toMemberId: pendingTransfer.to,
+      amountCents,
+      note: '一键结清转账',
+    });
+    ledger.activity.unshift({
+      id: `act_${Date.now()}`,
+      summary: `${mMap[pendingTransfer.from]} 向 ${mMap[pendingTransfer.to]} 结清了 ${formatCents(amountCents, ledger.currency)}${allSettled ? '（全部账单已结清）' : ''}`,
+      timestamp: new Date().toISOString().slice(0, 10),
+    });
+    pendingTransfer = null;
+    $('#settle-modal').classList.add('hidden');
+    showToast(allSettled ? '已全部结清 ✓' : '已记录部分还款');
+    persistLedger(ledger);
+  });
+  $('#close-settle-modal').addEventListener('click', () => $('#settle-modal').classList.add('hidden'));
+
+  $('#new-friend-btn').addEventListener('click', () => $('#friend-modal').classList.remove('hidden'));
+  $('#close-friend-modal').addEventListener('click', () => $('#friend-modal').classList.add('hidden'));
+  $('#friend-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = $('#new-friend-name').value.trim();
+    const currency = $('#new-friend-currency').value;
+    if (!name) return showToast('请输入朋友昵称');
+    const myId = cloudUser ? cloudUser.uid : 'u_me';
+    const newLedger = {
+      id: `dir_${Date.now()}`,
+      type: 'direct',
+      name,
+      icon: '👤',
+      currency,
+      inviteCode: `DM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      memberUids: [myId],
+      members: [
+        { id: myId, name: cloudUser?.displayName || '我', color: '#0f766e' },
+        { id: `u_${Date.now()}`, name, color: PALETTE[state.ledgers.length % PALETTE.length] },
+      ],
+      expenses: [],
+      settlements: [],
+      activity: [{ id: `act_${Date.now()}`, summary: `建立了与「${name}」的 1 对 1 账本`, timestamp: new Date().toISOString().slice(0, 10) }],
+    };
+    state.ledgers.unshift(newLedger);
+    state.activeLedgerId = newLedger.id;
+    $('#friend-modal').classList.add('hidden');
+    $('#friend-form').reset();
+    showToast(`已添加好友 ${name}`);
+    persistLedger(newLedger);
+  });
+
+  $('#new-group-btn').addEventListener('click', () => $('#group-modal').classList.remove('hidden'));
+  $('#close-group-modal').addEventListener('click', () => $('#group-modal').classList.add('hidden'));
+  $('#group-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = $('#new-group-name').value.trim();
+    const icon = $('#new-group-icon').value.trim() || '✈️';
+    const currency = $('#new-group-currency').value;
+    const rawMembers = $('#new-group-members').value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
+    if (!name) return showToast('请输入群组名称');
+    const myId = cloudUser ? cloudUser.uid : 'u_me';
+    const myName = cloudUser?.displayName || '我';
+    const uniqueNames = [...new Set([myName, ...rawMembers])];
+    const newLedger = {
+      id: `grp_${Date.now()}`,
+      type: 'group',
+      name,
+      icon,
+      currency,
+      inviteCode: `GP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      memberUids: [myId],
+      members: uniqueNames.map((n, idx) => ({
+        id: idx === 0 ? myId : `u_${Date.now()}_${idx}`,
+        name: n,
+        color: PALETTE[idx % PALETTE.length],
+      })),
+      expenses: [],
+      settlements: [],
+      activity: [{ id: `act_${Date.now()}`, summary: `创建了群组「${name}」`, timestamp: new Date().toISOString().slice(0, 10) }],
+    };
+    state.ledgers.unshift(newLedger);
+    state.activeLedgerId = newLedger.id;
+    $('#group-modal').classList.add('hidden');
+    $('#group-form').reset();
+    showToast('新群组已创建');
+    persistLedger(newLedger);
+  });
+
+  $('#export-csv-btn').addEventListener('click', () => {
+    const ledger = getActiveLedger();
+    const csv = exportLedgerToCsv(ledger);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${ledger.name}_账单.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('CSV 已导出（含结清状态）');
+  });
+
+  $('#cloud-setup-btn').addEventListener('click', () => {
+    const existing = getSavedFirebaseConfig();
+    $('#fb-config-input').value = existing ? JSON.stringify(existing, null, 2) : '';
+    $('#cloud-modal').classList.remove('hidden');
+  });
+  $('#close-cloud-modal').addEventListener('click', () => $('#cloud-modal').classList.add('hidden'));
+  $('#save-cloud-config-btn').addEventListener('click', async () => {
+    try {
+      const parsed = JSON.parse($('#fb-config-input').value.trim());
+      saveFirebaseConfig(parsed);
+      await initCloudIfConfigured();
+      if (cloudAdapter) await cloudAdapter.signInWithGoogle();
+      $('#cloud-modal').classList.add('hidden');
+      showToast('已连接 Firebase Spark 免费云端！');
+    } catch (err) {
+      showToast(`配置失败：${err.message}`);
+    }
+  });
+  $('#clear-cloud-config-btn').addEventListener('click', () => {
+    clearFirebaseConfig();
+    cloudAdapter = null;
+    cloudUser = null;
+    $('#cloud-status-badge').textContent = '本地模式 ($0)';
+    $('#cloud-modal').classList.add('hidden');
+    showToast('已切换回本地模式');
+  });
+
+  $('#pwa-guide-btn').addEventListener('click', () => $('#pwa-modal').classList.remove('hidden'));
+  $('#close-pwa-modal').addEventListener('click', () => $('#pwa-modal').classList.add('hidden'));
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  await initCloudIfConfigured();
+  render();
+}
+
+init();

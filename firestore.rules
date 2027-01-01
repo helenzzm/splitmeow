@@ -1,0 +1,65 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(data) {
+      return isSignedIn() && request.auth.uid in data.memberUids;
+    }
+
+    function isValidLedger(data) {
+      return data.keys().hasAll(['id', 'type', 'name', 'currency', 'inviteCode', 'memberUids', 'members'])
+        && (data.type == 'direct' || data.type == 'group')
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.currency is string && data.currency.size() == 3
+        && data.inviteCode is string && data.inviteCode.size() >= 8 && data.inviteCode.size() <= 32
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50
+        && data.members is list;
+    }
+
+    // Allows an authenticated user who knows the exact inviteCode to append
+    // ONLY themselves to memberUids & members without modifying bills/settlements.
+    function isSelfJoinUpdate() {
+      return isSignedIn()
+        && !(request.auth.uid in resource.data.memberUids)
+        && request.auth.uid in request.resource.data.memberUids
+        && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+        && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+        && request.resource.data.inviteCode == resource.data.inviteCode
+        && request.resource.data.expenses == resource.data.expenses
+        && request.resource.data.settlements == resource.data.settlements
+        && exists(/databases/$(database)/documents/invites/$(resource.data.inviteCode));
+    }
+
+    // Strict member-only access for both 1-on-1 and group ledgers
+    match /ledgers/{ledgerId} {
+      allow read: if isMember(resource.data);
+
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.memberUids
+        && isValidLedger(request.resource.data);
+
+      allow update: if isValidLedger(request.resource.data) && (
+        isMember(resource.data) || isSelfJoinUpdate()
+      );
+
+      allow delete: if isMember(resource.data);
+    }
+
+    // Non-enumerable invite code index: users can only `get` if they already know the exact code
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll(['ledgerId', 'createdBy'])
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Splitmeow · 1对1与群组记账</title>
+  <meta name="description" content="免费、不绑卡、支持添加到 iPhone 主屏幕的 1 对 1 与群组朋友分账应用" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Splitmeow" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-card">
+        <div class="brand-row">
+          <div class="brand-title">
+            <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
+            <div>
+              <h1>Splitmeow</h1>
+              <p id="cloud-status-badge" class="brand-sub">本地模式 ($0)</p>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:12px">
+          <button id="cloud-setup-btn" class="btn btn-secondary btn-sm" style="flex:1">云端同步设置</button>
+          <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">iPhone 安装</button>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="section-head">
+          <span>好友（1 对 1）</span>
+          <button id="new-friend-btn" class="btn btn-secondary btn-sm">+ 好友</button>
+        </div>
+        <div id="direct-list" class="group-list"></div>
+      </div>
+
+      <div class="panel-card">
+        <div class="section-head">
+          <span>群组（多人）</span>
+          <button id="new-group-btn" class="btn btn-secondary btn-sm">+ 群组</button>
+        </div>
+        <div id="group-list" class="group-list"></div>
+      </div>
+    </aside>
+
+    <main class="main-col">
+      <!-- Overall Cross-Ledger Strip -->
+      <section class="panel-card" style="padding:14px 18px">
+        <div class="summary-grid" style="margin-top:0">
+          <div class="stat-box">
+            <div class="stat-label">全部账本总应收</div>
+            <div id="overall-owed" class="stat-value text-pos">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">全部账本总应付</div>
+            <div id="overall-owe" class="stat-value text-neg">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">全部账本总净额</div>
+            <div id="overall-net" class="stat-value">$0.00</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="hero-card">
+        <div class="hero-top">
+          <h2 id="hero-group-title" class="hero-title">加载中...</h2>
+          <div class="hero-actions">
+            <button id="quick-settle-all-btn" class="btn btn-secondary">一键结清</button>
+            <button id="export-csv-btn" class="btn btn-secondary">导出 CSV</button>
+            <button id="add-expense-btn" class="btn btn-primary">+ 记一笔</button>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div class="stat-box">
+            <div id="stat-my-label" class="stat-label">当前净额</div>
+            <div id="stat-my-balance" class="stat-value">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">未结清账单</div>
+            <div id="stat-unsettled-count" class="stat-value">0 笔</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">已结清账单</div>
+            <div id="stat-settled-count" class="stat-value text-pos">0 笔</div>
+          </div>
+        </div>
+
+        <div class="perspective-bar">
+          <span>切换查看视角：</span>
+          <div id="perspective-pills" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="expenses">账单（未结清 / 已结清）</button>
+          <button class="tab-btn" data-tab="balances">结清方案与还款记录</button>
+          <button class="tab-btn" data-tab="activity">动态与回收站</button>
+        </div>
+        <div id="tab-content" class="panel-body"></div>
+      </section>
+    </main>
+  </div>
+
+  <button id="fab-add-btn" class="fab">+ 记一笔</button>
+
+  <!-- Expense Modal -->
+  <div id="expense-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 id="exp-modal-title" style="margin:0">记一笔新账单</h3>
+        <button id="close-exp-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <form id="expense-form" class="form-grid">
+        <div>
+          <label class="field-label" for="exp-title">消费项目</label>
+          <input id="exp-title" class="input" required placeholder="例如：拉面午餐、海鲜晚餐" />
+        </div>
+        <div class="form-row-2">
+          <div>
+            <label class="field-label" for="exp-amount">金额</label>
+            <input id="exp-amount" class="input" type="number" step="0.01" min="0.01" required placeholder="0.00" />
+          </div>
+          <div>
+            <label class="field-label" for="exp-date">日期</label>
+            <input id="exp-date" class="input" type="date" required />
+          </div>
+        </div>
+        <div id="direct-preset-wrap" style="display:none">
+          <label class="field-label" for="direct-preset">1 对 1 快捷分账模板（Splitwise 风格）</label>
+          <select id="direct-preset" class="select"></select>
+        </div>
+        <div class="form-row-2">
+          <div>
+            <label class="field-label" for="exp-payer">谁付的钱</label>
+            <select id="exp-payer" class="select"></select>
+          </div>
+          <div>
+            <label class="field-label" for="exp-category">分类</label>
+            <select id="exp-category" class="select">
+              <option value="food">🍽️ 餐饮</option>
+              <option value="transport">⛽ 交通</option>
+              <option value="lodging">🏨 住宿</option>
+              <option value="shopping">🛍️ 购物</option>
+              <option value="utilities">💡 水电</option>
+              <option value="entertainment">🎟️ 娱乐</option>
+              <option value="other">🧾 其他</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="exp-split-mode">分摊方式</label>
+          <select id="exp-split-mode" class="select">
+            <option value="equal">均分（自动精确到分）</option>
+            <option value="exact">按指定金额</option>
+            <option value="shares">按份数 / 权重</option>
+            <option value="full">单人承担全额（如帮代付）</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">参与分摊成员</label>
+          <div id="split-members-list" class="split-list"></div>
+        </div>
+        <div>
+          <label class="field-label" for="exp-notes">备注（可选）</label>
+          <input id="exp-notes" class="input" placeholder="如：含小费 / 转账方式" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">保存账单</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settle Up Modal -->
+  <div id="settle-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">记录结清还款</h3>
+        <button id="close-settle-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <p id="settle-modal-desc" style="font-size:14px;margin:12px 0"></p>
+      <form id="settle-form" class="form-grid">
+        <div>
+          <label class="field-label" for="settle-modal-amount">结清金额</label>
+          <input id="settle-modal-amount" class="input" type="number" step="0.01" min="0.01" required />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">确认已结清</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Friend (1-on-1) Modal -->
+  <div id="friend-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">添加 1 对 1 记账好友</h3>
+        <button id="close-friend-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <form id="friend-form" class="form-grid">
+        <div>
+          <label class="field-label" for="new-friend-name">朋友昵称</label>
+          <input id="new-friend-name" class="input" required placeholder="例如：小王" />
+        </div>
+        <div>
+          <label class="field-label" for="new-friend-currency">默认币种</label>
+          <select id="new-friend-currency" class="select">
+            <option value="USD">美元 (USD $)</option>
+            <option value="CNY">人民币 (CNY ¥)</option>
+            <option value="EUR">欧元 (EUR €)</option>
+            <option value="GBP">英镑 (GBP £)</option>
+            <option value="JPY">日元 (JPY ¥)</option>
+            <option value="CAD">加元 (CAD CA$)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">开始 1 对 1 记账</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- New Group Modal -->
+  <div id="group-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">新建多人记账群组</h3>
+        <button id="close-group-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <form id="group-form" class="form-grid">
+        <div class="form-row-2">
+          <div>
+            <label class="field-label" for="new-group-name">群组名称</label>
+            <input id="new-group-name" class="input" required placeholder="例如：东京滑雪行" />
+          </div>
+          <div>
+            <label class="field-label" for="new-group-icon">图标 Emoji</label>
+            <input id="new-group-icon" class="input" value="✈️" maxlength="4" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="new-group-currency">默认币种</label>
+          <select id="new-group-currency" class="select">
+            <option value="USD">美元 (USD $)</option>
+            <option value="CNY">人民币 (CNY ¥)</option>
+            <option value="EUR">欧元 (EUR €)</option>
+            <option value="GBP">英镑 (GBP £)</option>
+            <option value="JPY">日元 (JPY ¥)</option>
+            <option value="CAD">加元 (CAD CA$)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="new-group-members">朋友昵称（逗号分隔，自动包含「我」）</label>
+          <input id="new-group-members" class="input" placeholder="例如：小林, 阿杰, Mia" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">创建群组</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Path 1 Firebase Spark Cloud Setup Modal -->
+  <div id="cloud-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">路径 1：连接 Firebase Spark 免费云端（$0 不绑卡）</h3>
+        <button id="close-cloud-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <ol style="padding-left:18px;margin:12px 0;font-size:13px;display:grid;gap:6px">
+        <li>打开 <strong>console.firebase.google.com</strong> 创建免费 Spark 项目（<strong>不升级 Blaze，不填信用卡</strong>）。</li>
+        <li>开启 <strong>Authentication → Google 登录</strong> 与 <strong>Cloud Firestore</strong>，并把仓库里的 <code>firestore.rules</code> 粘贴到 Firestore Rules 中发布。</li>
+        <li>在「项目设置 → 您的应用 → Web」复制 <code>firebaseConfig</code> JSON 粘贴到下方：</li>
+      </ol>
+      <textarea id="fb-config-input" class="input" rows="6" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="save-cloud-config-btn" class="btn btn-primary" style="flex:1">保存并 Google 登录</button>
+        <button id="clear-cloud-config-btn" class="btn btn-secondary">切回本地模式</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- iOS PWA Guide Modal -->
+  <div id="pwa-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">添加到 iPhone 主屏幕（$0 替代 App Store）</h3>
+        <button id="close-pwa-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <ol style="padding-left:20px;margin:14px 0;display:grid;gap:8px;font-size:14px">
+        <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开部署后的网址。</li>
+        <li>点击底部工具栏中间的 <strong>「分享」按钮（方框向上箭头）</strong>。</li>
+        <li>向下滑动，点击 <strong>「添加到主屏幕」</strong> → 点击右上角 <strong>「添加」</strong>。</li>
+        <li>此后从桌面图标打开即为全屏独立 App 体验，无需每年 $99 苹果开发者费用。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

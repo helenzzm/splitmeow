@@ -1,0 +1,18 @@
+{
+  "name": "Splitmeow · 朋友记账",
+  "short_name": "Splitmeow",
+  "description": "安全、简洁、零月费的朋友分账与最少转账结算助手",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7f5",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
