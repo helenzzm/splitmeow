@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=10" />
+  <link rel="stylesheet" href="./src/styles.css?v=11" />
 </head>
 <body>
   <div class="app-container">
@@ -27,7 +27,7 @@
       </div>
       <div class="header-actions">
         <button id="google-auth-btn" class="btn btn-primary btn-sm">Google 登录</button>
-        <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
+        <button id="join-code-btn" class="btn btn-primary btn-sm" style="display:none">邀请好友</button>
         <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">安装到桌面</button>
       </div>
     </header>
@@ -311,19 +311,48 @@
     </div>
   </div>
 
-  <!-- Join by Invite Code Modal -->
+  <!-- Invite Friend & Join by Code Modal -->
   <div id="join-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>通过邀请码加入</h3>
+        <h3>邀请好友或输入邀请码</h3>
         <button id="close-join-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
-      <form id="join-form" class="form-grid">
+
+      <div style="margin-top:14px;padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
+        <div style="font-size:15px;font-weight:600">生成好友邀请链接发给对方</div>
+        <p style="margin:0;font-size:13px;color:var(--text-muted)">
+          不需要先知道对方邮箱。朋友点开链接并用 Google 登录后，会自动成为你的好友并建立 1 对 1 账本。
+        </p>
         <div>
-          <label class="field-label" for="join-code-input">粘贴好友或群组邀请码</label>
-          <input id="join-code-input" class="input" required placeholder="例如：FR-A8K9X2M4P1 或 GP-..." />
+          <label class="field-label" for="quick-invite-currency">默认币种</label>
+          <select id="quick-invite-currency" class="select">
+            <option value="USD">USD $ 美元</option>
+            <option value="CNY">CNY ¥ 人民币</option>
+            <option value="EUR">EUR € 欧元</option>
+            <option value="GBP">GBP £ 英镑</option>
+            <option value="JPY">JPY ¥ 日元</option>
+            <option value="CAD">CAD CA$ 加元</option>
+          </select>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">加入并同步</button>
+        <button id="quick-create-invite-btn" type="button" class="btn btn-primary" style="width:100%;padding:12px">生成并复制邀请链接</button>
+        <div id="quick-invite-result" class="hidden" style="display:grid;gap:8px;margin-top:2px">
+          <input id="quick-invite-url-input" class="input" readonly style="font-size:12px" />
+          <div style="display:flex;gap:8px">
+            <button id="quick-copy-again-btn" type="button" class="btn btn-secondary btn-sm" style="flex:1">复制链接</button>
+            <button id="quick-share-btn" type="button" class="btn btn-primary btn-sm hidden" style="flex:1">转发给朋友</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin:16px 0 12px;border-top:0.5px solid var(--separator)"></div>
+
+      <form id="join-form" class="form-grid" style="margin-top:0">
+        <div>
+          <label class="field-label" for="join-code-input">收到了别人发来的邀请码</label>
+          <input id="join-code-input" class="input" required placeholder="输入 FR- 或 GP- 开头的邀请码" />
+        </div>
+        <button type="submit" class="btn btn-secondary" style="width:100%;padding:11px">用邀请码加入</button>
       </form>
     </div>
   </div>
@@ -332,7 +361,7 @@
   <div id="friend-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>通过 Google 账号添加好友</h3>
+        <h3>添加好友</h3>
         <button id="close-friend-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
 
@@ -347,7 +376,7 @@
       <!-- Real email search & invite form when authenticated -->
       <form id="friend-form" class="form-grid">
         <div>
-          <label class="field-label" for="new-friend-email">朋友的 Google 邮箱</label>
+          <label class="field-label" for="new-friend-email">方式一：输入朋友的 Google 邮箱</label>
           <input id="new-friend-email" class="input" type="email" required placeholder="friend@gmail.com" />
         </div>
         <div>
@@ -364,13 +393,14 @@
         <button type="submit" id="friend-submit-btn" class="btn btn-primary" style="width:100%;padding:12px">查找并发送好友申请</button>
       </form>
 
-      <!-- Shown when email is not yet registered on Splitmeow -->
-      <div id="friend-unregistered-box" class="hidden" style="margin-top:14px;padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
-        <div style="font-size:14px;font-weight:600">该邮箱尚未登录过 Splitmeow</div>
+      <!-- Always-available direct invite link option when signed in -->
+      <div id="friend-direct-invite-box" class="hidden" style="margin-top:14px;padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
+        <div id="friend-unregistered-note" class="hidden" style="font-size:13px;font-weight:600;color:var(--warning)">该邮箱尚未登录过 Splitmeow，请直接发邀请链接给对方</div>
+        <div style="font-size:14px;font-weight:600">方式二：跳过邮箱，直接生成邀请链接</div>
         <p style="margin:0;font-size:13px;color:var(--text-muted)">
-          生成一个专属好友邀请链接发给对方，朋友用 Google 登录后就会自动成为你的好友并开通 1 对 1 账本。
+          把链接发给微信或短信里的朋友，对方用 Google 登录后就会自动成为你的好友。
         </p>
-        <button id="create-friend-invite-btn" type="button" class="btn btn-primary" style="width:100%;padding:10px">生成并复制好友邀请链接</button>
+        <button id="create-friend-invite-btn" type="button" class="btn btn-secondary" style="width:100%;padding:10px">生成并复制好友邀请链接</button>
       </div>
     </div>
   </div>
@@ -444,6 +474,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=10"></script>
+  <script type="module" src="./src/app.js?v=11"></script>
 </body>
 </html>

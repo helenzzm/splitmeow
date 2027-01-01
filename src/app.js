@@ -940,14 +940,16 @@ function openSettleModal(transfer) {
 }
 
 function openFriendModal() {
-  $('#friend-unregistered-box').classList.add('hidden');
+  $('#friend-unregistered-note').classList.add('hidden');
   $('#friend-form').reset();
   if (cloudUser) {
     $('#friend-auth-gate').classList.add('hidden');
     $('#friend-form').classList.remove('hidden');
+    $('#friend-direct-invite-box').classList.remove('hidden');
   } else {
     $('#friend-auth-gate').classList.remove('hidden');
     $('#friend-form').classList.add('hidden');
+    $('#friend-direct-invite-box').classList.add('hidden');
   }
   $('#friend-modal').classList.remove('hidden');
 }
@@ -1306,8 +1308,43 @@ async function init() {
     $('#group-modal').classList.add('hidden');
   });
 
-  $('#join-code-btn').addEventListener('click', () => $('#join-modal').classList.remove('hidden'));
+  let lastQuickInviteUrl = '';
+  $('#join-code-btn').addEventListener('click', () => {
+    $('#quick-invite-result').classList.add('hidden');
+    $('#join-modal').classList.remove('hidden');
+  });
   $('#close-join-modal').addEventListener('click', () => $('#join-modal').classList.add('hidden'));
+  $('#quick-create-invite-btn').addEventListener('click', async () => {
+    if (!cloudAdapter || !cloudUser) return showToast('请先用 Google 登录');
+    const currency = $('#quick-invite-currency').value;
+    try {
+      const code = await cloudAdapter.createFriendInviteLink(cloudUser, currency);
+      const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
+      lastQuickInviteUrl = url;
+      $('#quick-invite-url-input').value = url;
+      $('#quick-invite-result').classList.remove('hidden');
+      $('#quick-share-btn').classList.toggle('hidden', typeof navigator.share !== 'function');
+      await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${url}`).catch(() => {});
+      showToast('已生成并复制好友邀请链接');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+  $('#quick-copy-again-btn').addEventListener('click', async () => {
+    if (!lastQuickInviteUrl) return;
+    await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${lastQuickInviteUrl}`).catch(() => {});
+    showToast('已复制好友邀请链接');
+  });
+  $('#quick-share-btn').addEventListener('click', async () => {
+    if (!lastQuickInviteUrl || typeof navigator.share !== 'function') return;
+    try {
+      await navigator.share({
+        title: 'Splitmeow 好友邀请',
+        text: '来 Splitmeow 加我好友一起记账',
+        url: lastQuickInviteUrl,
+      });
+    } catch {}
+  });
   $('#join-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!cloudAdapter || !cloudUser) return showToast('请先用 Google 登录');
@@ -1381,12 +1418,12 @@ async function init() {
     if (!cloudAdapter || !cloudUser) return openFriendModal();
     const email = $('#new-friend-email').value.trim();
     const currency = $('#new-friend-currency').value;
-    $('#friend-unregistered-box').classList.add('hidden');
+    $('#friend-unregistered-note').classList.add('hidden');
 
     try {
       const lookup = await cloudAdapter.lookupUserByEmail(email);
       if (!lookup.found) {
-        $('#friend-unregistered-box').classList.remove('hidden');
+        $('#friend-unregistered-note').classList.remove('hidden');
         return;
       }
       await cloudAdapter.sendFriendRequest(cloudUser, lookup, currency);
@@ -1488,7 +1525,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=10')
+      .register('./sw.js?v=11')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
