@@ -554,6 +554,26 @@ export class FirebaseSparkAdapter {
   }
 
   /**
+   * Directly add a confirmed mutual friend into a group ledger without requiring confirmation.
+   * Verified server-side by firestore.rules isAddConfirmedFriendUpdate().
+   */
+  async addConfirmedFriendToGroup(ledgerId, friend) {
+    if (!ledgerId || !friend?.uid || !friend?.friendshipId) {
+      throw new Error('缺少好友信息');
+    }
+    const ledgerRef = this.fbStore.doc(this.db, 'ledgers', ledgerId);
+    const friendName = String(friend.name || '好友').trim().slice(0, 80) || '好友';
+    const colors = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#0891b2', '#16a34a'];
+    const colorIdx = [...friend.uid].reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % colors.length;
+    await this.fbStore.updateDoc(ledgerRef, {
+      memberUids: this.fbStore.arrayUnion(friend.uid),
+      members: this.fbStore.arrayUnion({ id: friend.uid, name: friendName, color: colors[colorIdx] }),
+      [`joinProofs.${friend.uid}`]: friend.friendshipId,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Send an in-app group invite to a confirmed real friend.
    */
   async sendGroupInvite(ledger, friendUid, friendshipId, currentUser) {

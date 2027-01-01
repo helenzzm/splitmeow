@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=15" />
+  <link rel="stylesheet" href="./src/styles.css?v=16" />
 </head>
 <body>
   <div class="app-container">
@@ -450,10 +450,10 @@
           </select>
         </div>
         <div>
-          <label class="field-label">从已添加的好友中勾选邀请</label>
+          <label class="field-label">从已有好友中勾选直接拉进群</label>
           <div id="group-friends-picker" class="split-list"></div>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组并发送邀请</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组</button>
       </form>
     </div>
   </div>
@@ -470,18 +470,18 @@
 
       <form id="group-invite-form" class="form-grid" style="margin-top:12px">
         <div>
-          <label class="field-label">方式一：勾选已有好友直接邀请进群</label>
+          <label class="field-label">方式一：勾选已有好友直接拉进群，无需对方确认</label>
           <div id="existing-group-friends-picker" class="split-list"></div>
         </div>
-        <button type="submit" id="send-existing-group-invites-btn" class="btn btn-primary" style="width:100%;padding:11px">发送进群邀请</button>
+        <button type="submit" id="send-existing-group-invites-btn" class="btn btn-primary" style="width:100%;padding:11px">直接拉进群</button>
       </form>
 
       <div style="margin:16px 0 12px;border-top:0.5px solid var(--separator)"></div>
 
       <div style="padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
-        <div style="font-size:14px;font-weight:600">方式二：把群组邀请链接发给朋友</div>
+        <div style="font-size:14px;font-weight:600">方式二：把群组邀请链接发给新朋友</div>
         <p style="margin:0;font-size:13px;color:var(--text-muted)">
-          同一条群链接可发给多位朋友重复使用，朋友点开并用 Google 登录后即可直接加入本群。
+          同一条群链接可发给多位朋友重复使用，还没加好友的新朋友点开并用 Google 登录后即可直接加入本群。
         </p>
         <input id="group-invite-link-input" class="input" readonly style="font-size:12px" />
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -510,6 +510,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=15"></script>
+  <script type="module" src="./src/app.js?v=16"></script>
 </body>
 </html>

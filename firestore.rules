@@ -160,6 +160,32 @@ service cloud.firestore {
         && uidB in get(/databases/$(database)/documents/friendships/$(friendshipId)).data.uids;
     }
 
+    function isAddConfirmedFriendUpdate() {
+      let prevCount = resource.data.members.size();
+      return isMember(resource.data)
+        && resource.data.type == 'group'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['memberUids', 'members', 'joinProofs', 'updatedAt'])
+        && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+        && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+        && request.resource.data.members.size() == prevCount + 1
+        && request.resource.data.members.hasAll(resource.data.members)
+        && isValidMemberObj(request.resource.data.members[prevCount])
+        && !(request.resource.data.members[prevCount].id in resource.data.memberUids)
+        && request.resource.data.members[prevCount].id in request.resource.data.memberUids
+        && !(request.resource.data.members[prevCount].id in resource.data.joinProofs)
+        && request.resource.data.joinProofs.diff(resource.data.joinProofs).affectedKeys()
+             .hasOnly([request.resource.data.members[prevCount].id])
+        && request.resource.data.joinProofs[request.resource.data.members[prevCount].id] is string
+        && request.resource.data.joinProofs[request.resource.data.members[prevCount].id].size() > 0
+        && request.resource.data.joinProofs[request.resource.data.members[prevCount].id].size() <= 160
+        && isConfirmedFriendshipBetween(
+             request.resource.data.joinProofs[request.resource.data.members[prevCount].id],
+             request.auth.uid,
+             request.resource.data.members[prevCount].id
+           );
+    }
+
     // Own private profile
     match /users/{uid} {
       allow get: if isSignedIn() && request.auth.uid == uid;
@@ -435,6 +461,7 @@ service cloud.firestore {
             && request.resource.data.joinProofs == resource.data.joinProofs
           )
           || isSelfJoinUpdate(ledgerId)
+          || isAddConfirmedFriendUpdate()
         );
 
       allow delete: if isSignedIn() && resource.data.createdBy == request.auth.uid;

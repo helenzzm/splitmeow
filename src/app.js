@@ -973,11 +973,11 @@ function openGroupModal() {
           return `
             <label class="split-item" style="cursor:pointer">
               <span style="display:flex;align-items:center;gap:8px">
-                <input type="checkbox" data-invite-friend-uid="${esc(other.id)}" data-friendship-id="${esc(fs.id)}" />
+                <input type="checkbox" data-invite-friend-uid="${esc(other.id)}" data-invite-friend-name="${esc(other.name)}" data-friendship-id="${esc(fs.id)}" />
                 ${renderAvatarHtml(other.name, other.id, 'ios-avatar-sm')}
                 <span>${esc(other.name)}</span>
               </span>
-              <span class="text-muted" style="font-size:12px">发送群邀请</span>
+              <span class="text-muted" style="font-size:12px">直接拉进群</span>
             </label>
           `;
         })
@@ -1433,9 +1433,13 @@ async function init() {
       picker.innerHTML = candidates
         .map(
           (f) => `
-          <label class="split-row">
-            <input type="checkbox" data-existing-invite-uid="${esc(f.uid)}" data-existing-friendship-id="${esc(f.friendshipId)}" />
-            <span>${esc(f.name)}</span>
+          <label class="split-item" style="cursor:pointer">
+            <span style="display:flex;align-items:center;gap:8px">
+              <input type="checkbox" data-existing-invite-uid="${esc(f.uid)}" data-existing-invite-name="${esc(f.name)}" data-existing-friendship-id="${esc(f.friendshipId)}" />
+              ${renderAvatarHtml(f.name, f.uid, 'ios-avatar-sm')}
+              <span>${esc(f.name)}</span>
+            </span>
+            <span class="text-muted" style="font-size:12px">直接拉进群</span>
           </label>
         `
         )
@@ -1458,37 +1462,21 @@ async function init() {
     if (!ledger || !cloudAdapter || !cloudUser) return;
     const checked = [...document.querySelectorAll('[data-existing-invite-uid]:checked')].map((el) => ({
       uid: el.dataset.existingInviteUid,
+      name: el.dataset.existingInviteName,
       friendshipId: el.dataset.existingFriendshipId,
     }));
     if (checked.length === 0) return showToast('请先勾选至少 1 位好友');
 
     const btn = $('#send-existing-group-invites-btn');
     btn.disabled = true;
-    let sentCount = 0;
-    let alreadyCount = 0;
     try {
       for (const f of checked) {
-        try {
-          await cloudAdapter.sendGroupInvite(ledger, f.uid, f.friendshipId, cloudUser);
-          sentCount += 1;
-        } catch (err) {
-          if (err?.code === 'permission-denied' || String(err?.message || '').includes('permission')) {
-            alreadyCount += 1;
-          } else {
-            throw err;
-          }
-        }
+        await cloudAdapter.addConfirmedFriendToGroup(ledger.id, f);
       }
       $('#group-invite-modal').classList.add('hidden');
-      if (sentCount > 0 && alreadyCount > 0) {
-        showToast(`已发出 ${sentCount} 份邀请，另有 ${alreadyCount} 位好友已有待确认邀请`);
-      } else if (sentCount > 0) {
-        showToast(`已向 ${sentCount} 位好友发送进群邀请`);
-      } else {
-        showToast('所选好友已有待确认的进群邀请，对方在群组页点同意即可加入');
-      }
+      showToast(`已将 ${checked.length} 位好友直接加入群组`);
     } catch (err) {
-      showToast(`邀请失败：${err.message}`);
+      showToast(`添加失败：${err.message}`);
     } finally {
       btn.disabled = false;
     }
@@ -1621,19 +1609,20 @@ async function init() {
 
     const checkedFriends = [...document.querySelectorAll('[data-invite-friend-uid]:checked')].map((el) => ({
       uid: el.dataset.inviteFriendUid,
+      name: el.dataset.inviteFriendName,
       friendshipId: el.dataset.friendshipId,
     }));
 
     try {
       await cloudAdapter.saveLedger(newLedger, myId);
       for (const f of checkedFriends) {
-        await cloudAdapter.sendGroupInvite(newLedger, f.uid, f.friendshipId, cloudUser);
+        await cloudAdapter.addConfirmedFriendToGroup(newLedger.id, f);
       }
       selectedLedgerId = newLedger.id;
       activePage = 'groups';
       $('#group-modal').classList.add('hidden');
       $('#group-form').reset();
-      showToast(checkedFriends.length > 0 ? `群组已创建，已向 ${checkedFriends.length} 位好友发出邀请` : '新群组已创建');
+      showToast(checkedFriends.length > 0 ? `群组已创建，已将 ${checkedFriends.length} 位好友直接加入群组` : '新群组已创建');
     } catch (err) {
       showToast(`创建失败：${err.message}`);
     }
@@ -1665,7 +1654,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=15')
+      .register('./sw.js?v=16')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
