@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=14" />
+  <link rel="stylesheet" href="./src/styles.css?v=15" />
 </head>
 <body>
   <div class="app-container">
@@ -143,9 +143,9 @@
           <span id="back-to-list-label">好友</span>
         </button>
         <div class="detail-top-actions">
-          <button id="copy-invite-btn" class="btn btn-secondary btn-sm">
-            <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            <span>邀请</span>
+          <button id="copy-invite-btn" class="btn btn-primary btn-sm">
+            <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/></svg>
+            <span>添加成员</span>
           </button>
           <button id="export-csv-btn" class="btn btn-secondary btn-sm">导出 CSV</button>
         </div>
@@ -458,6 +458,40 @@
     </div>
   </div>
 
+  <!-- Invite Friends to Existing Group Modal -->
+  <div id="group-invite-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="group-invite-modal-title">添加群组成员</h3>
+        <button id="close-group-invite-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+
+      <p id="group-invite-current-members" class="text-muted" style="margin:10px 0 0;font-size:13px"></p>
+
+      <form id="group-invite-form" class="form-grid" style="margin-top:12px">
+        <div>
+          <label class="field-label">方式一：勾选已有好友直接邀请进群</label>
+          <div id="existing-group-friends-picker" class="split-list"></div>
+        </div>
+        <button type="submit" id="send-existing-group-invites-btn" class="btn btn-primary" style="width:100%;padding:11px">发送进群邀请</button>
+      </form>
+
+      <div style="margin:16px 0 12px;border-top:0.5px solid var(--separator)"></div>
+
+      <div style="padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
+        <div style="font-size:14px;font-weight:600">方式二：把群组邀请链接发给朋友</div>
+        <p style="margin:0;font-size:13px;color:var(--text-muted)">
+          同一条群链接可发给多位朋友重复使用，朋友点开并用 Google 登录后即可直接加入本群。
+        </p>
+        <input id="group-invite-link-input" class="input" readonly style="font-size:12px" />
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="group-copy-link-btn" type="button" class="btn btn-secondary btn-sm" style="flex:1">复制群链接</button>
+          <button id="group-share-link-btn" type="button" class="btn btn-primary btn-sm hidden" style="flex:1">转发给朋友</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- iOS PWA Guide Modal -->
   <div id="pwa-modal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -476,6 +510,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=14"></script>
+  <script type="module" src="./src/app.js?v=15"></script>
 </body>
 </html>

@@ -1402,7 +1402,99 @@ async function init() {
     }
   });
 
-  $('#copy-invite-btn').addEventListener('click', () => {
+  function openGroupInviteModal() {
+    const ledger = getSelectedLedger();
+    if (!ledger || ledger.type !== 'group') return;
+    if (!cloudAdapter || !cloudUser) {
+      return showToast('请先用 Google 登录再邀请好友进群');
+    }
+
+    const memberIds = new Set(ledger.memberUids || (ledger.members || []).map((m) => m.id));
+    const memberNames = (ledger.members || []).map((m) => m.name).join('、');
+    $('#group-invite-modal-title').textContent = `添加成员 · ${ledger.name}`;
+    $('#group-invite-current-members').textContent = `当前成员 ${memberIds.size} 人：${memberNames}`;
+
+    const picker = $('#existing-group-friends-picker');
+    const sendBtn = $('#send-existing-group-invites-btn');
+    const candidates = friendships
+      .map((fs) => {
+        const other = (fs.members || []).find((m) => m.id !== cloudUser.uid);
+        return other ? { uid: other.id, name: other.name, friendshipId: fs.id } : null;
+      })
+      .filter((f) => f && !memberIds.has(f.uid));
+
+    if (friendships.length === 0) {
+      picker.innerHTML = '<p class="text-muted" style="margin:0;font-size:12px">你还没有已添加的好友，可以直接复制下方的群链接发给朋友。</p>';
+      sendBtn.classList.add('hidden');
+    } else if (candidates.length === 0) {
+      picker.innerHTML = '<p class="text-muted" style="margin:0;font-size:12px">你的好友都已经在这个群组里了，也可以转发下方链接邀请新朋友。</p>';
+      sendBtn.classList.add('hidden');
+    } else {
+      picker.innerHTML = candidates
+        .map(
+          (f) => `
+          <label class="split-row">
+            <input type="checkbox" data-existing-invite-uid="${esc(f.uid)}" data-existing-friendship-id="${esc(f.friendshipId)}" />
+            <span>${esc(f.name)}</span>
+          </label>
+        `
+        )
+        .join('');
+      sendBtn.classList.remove('hidden');
+    }
+
+    const url = `${baseAppUrl()}?join=${encodeURIComponent(ledger.inviteCode)}`;
+    $('#group-invite-link-input').value = url;
+    $('#group-share-link-btn').classList.toggle('hidden', typeof navigator.share !== 'function');
+    $('#group-invite-modal').classList.remove('hidden');
+  }
+
+  $('#copy-invite-btn').addEventListener('click', openGroupInviteModal);
+  $('#close-group-invite-modal').addEventListener('click', () => $('#group-invite-modal').classList.add('hidden'));
+
+  $('#group-invite-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const ledger = getSelectedLedger();
+    if (!ledger || !cloudAdapter || !cloudUser) return;
+    const checked = [...document.querySelectorAll('[data-existing-invite-uid]:checked')].map((el) => ({
+      uid: el.dataset.existingInviteUid,
+      friendshipId: el.dataset.existingFriendshipId,
+    }));
+    if (checked.length === 0) return showToast('请先勾选至少 1 位好友');
+
+    const btn = $('#send-existing-group-invites-btn');
+    btn.disabled = true;
+    let sentCount = 0;
+    let alreadyCount = 0;
+    try {
+      for (const f of checked) {
+        try {
+          await cloudAdapter.sendGroupInvite(ledger, f.uid, f.friendshipId, cloudUser);
+          sentCount += 1;
+        } catch (err) {
+          if (err?.code === 'permission-denied' || String(err?.message || '').includes('permission')) {
+            alreadyCount += 1;
+          } else {
+            throw err;
+          }
+        }
+      }
+      $('#group-invite-modal').classList.add('hidden');
+      if (sentCount > 0 && alreadyCount > 0) {
+        showToast(`已发出 ${sentCount} 份邀请，另有 ${alreadyCount} 位好友已有待确认邀请`);
+      } else if (sentCount > 0) {
+        showToast(`已向 ${sentCount} 位好友发送进群邀请`);
+      } else {
+        showToast('所选好友已有待确认的进群邀请，对方在群组页点同意即可加入');
+      }
+    } catch (err) {
+      showToast(`邀请失败：${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#group-copy-link-btn').addEventListener('click', () => {
     const ledger = getSelectedLedger();
     if (!ledger) return;
     const url = `${baseAppUrl()}?join=${encodeURIComponent(ledger.inviteCode)}`;
@@ -1411,6 +1503,19 @@ async function init() {
       () => showToast('已复制群组邀请链接'),
       () => showToast(`邀请码：${ledger.inviteCode}`)
     );
+  });
+
+  $('#group-share-link-btn').addEventListener('click', async () => {
+    const ledger = getSelectedLedger();
+    if (!ledger || typeof navigator.share !== 'function') return;
+    const url = `${baseAppUrl()}?join=${encodeURIComponent(ledger.inviteCode)}`;
+    try {
+      await navigator.share({
+        title: `Splitmeow 群组邀请 · ${ledger.name}`,
+        text: `来 Splitmeow 加入群组「${ledger.name}」一起记账`,
+        url,
+      });
+    } catch {}
   });
 
   $('#add-expense-btn').addEventListener('click', () => openExpenseModal(null));
@@ -1560,7 +1665,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=14')
+      .register('./sw.js?v=15')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
