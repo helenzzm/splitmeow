@@ -26,7 +26,7 @@ test('toCents parses valid currency amounts and rejects invalid inputs', () => {
   assert.equal(toCents('abc'), null);
 });
 
-test('computeSplits handles equal, exact, shares, and 1-on-1 full modes', () => {
+test('computeSplits handles equal, exact, integer shares, percent, and 1-on-1 full modes', () => {
   const eq = computeSplits({ totalCents: 1000, mode: 'equal', participantIds: ['a', 'b', 'c'] });
   assert.deepEqual(eq, { a: 334, b: 333, c: 333 });
 
@@ -38,6 +38,18 @@ test('computeSplits handles equal, exact, shares, and 1-on-1 full modes', () => 
   });
   assert.deepEqual(exact, { a: 3250, b: 1750 });
 
+  assert.throws(
+    () =>
+      computeSplits({
+        totalCents: 5000,
+        mode: 'exact',
+        participantIds: ['a', 'b'],
+        exactCentsMap: { a: 3000, b: 1500 },
+        currency: 'USD',
+      }),
+    /不一致/
+  );
+
   const shares = computeSplits({
     totalCents: 1000,
     mode: 'shares',
@@ -45,6 +57,56 @@ test('computeSplits handles equal, exact, shares, and 1-on-1 full modes', () => 
     sharesMap: { a: 2, b: 1 },
   });
   assert.deepEqual(shares, { a: 667, b: 333 });
+
+  assert.throws(
+    () =>
+      computeSplits({
+        totalCents: 1000,
+        mode: 'shares',
+        participantIds: ['a', 'b'],
+        sharesMap: { a: 1.5, b: 1 },
+      }),
+    /非负整数/
+  );
+
+  const pct = computeSplits({
+    totalCents: 1000,
+    mode: 'percent',
+    participantIds: ['a', 'b', 'c'],
+    percentsMap: { a: 33.33, b: 33.33, c: 33.34 },
+  });
+  assert.deepEqual(pct, { a: 333, b: 333, c: 334 });
+  assert.equal(pct.a + pct.b + pct.c, 1000);
+
+  const pctSimple = computeSplits({
+    totalCents: 10000,
+    mode: 'percent',
+    participantIds: ['a', 'b'],
+    percentsMap: { a: 70, b: 30 },
+  });
+  assert.deepEqual(pctSimple, { a: 7000, b: 3000 });
+
+  assert.throws(
+    () =>
+      computeSplits({
+        totalCents: 10000,
+        mode: 'percent',
+        participantIds: ['a', 'b'],
+        percentsMap: { a: 60, b: 30 },
+      }),
+    /100%/
+  );
+
+  assert.throws(
+    () =>
+      computeSplits({
+        totalCents: 10000,
+        mode: 'percent',
+        participantIds: ['a', 'b'],
+        percentsMap: { a: 70, b: 40 },
+      }),
+    /100%/
+  );
 
   const full = computeSplits({ totalCents: 4500, mode: 'full', fullBearerId: 'friend_1' });
   assert.deepEqual(full, { friend_1: 4500 });

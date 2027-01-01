@@ -1,4 +1,5 @@
 import {
+  CURRENCIES,
   toCents,
   formatCents,
   computeSplits,
@@ -987,6 +988,23 @@ function openGroupModal() {
   $('#group-modal').classList.remove('hidden');
 }
 
+function setSplitMode(mode, { resetPreset = false } = {}) {
+  const normalized = ['equal', 'shares', 'exact', 'percent'].includes(mode) ? mode : 'equal';
+  $('#exp-split-mode').value = normalized;
+  document.querySelectorAll('.split-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.splitMode === normalized);
+  });
+  if (resetPreset && $('#direct-preset')) {
+    $('#direct-preset').value = 'custom';
+  }
+}
+
+function getCheckedParticipantIds(ledger) {
+  const boxes = [...document.querySelectorAll('[data-part-id]')];
+  if (boxes.length === 0) return ledger.members.map((m) => m.id);
+  return boxes.filter((el) => el.checked).map((el) => el.dataset.partId);
+}
+
 function openExpenseModal(expenseId = null) {
   const ledger = getSelectedLedger();
   if (!ledger) return;
@@ -1004,18 +1022,24 @@ function openExpenseModal(expenseId = null) {
   $('#exp-date').value = existing ? existing.date : new Date().toISOString().slice(0, 10);
   $('#exp-category').value = existing ? existing.category : 'food';
   $('#exp-notes').value = existing ? existing.notes || '' : '';
-  $('#exp-split-mode').value = existing ? existing.splitMode : 'equal';
+
+  const initialMode = existing
+    ? existing.splitMode === 'full'
+      ? 'equal'
+      : existing.splitMode || 'equal'
+    : 'equal';
+  setSplitMode(initialMode);
 
   const presetWrap = $('#direct-preset-wrap');
   if (ledger.type === 'direct' && ledger.members.length === 2) {
     presetWrap.style.display = 'block';
     const [m0, m1] = ledger.members;
     $('#direct-preset').innerHTML = `
-      <option value="custom">自定义</option>
-      <option value="m0_equal">${esc(m0.name)} 付款，两人均分</option>
-      <option value="m1_equal">${esc(m1.name)} 付款，两人均分</option>
-      <option value="m0_full_m1">${esc(m0.name)} 付款，${esc(m1.name)} 欠全额</option>
-      <option value="m1_full_m0">${esc(m1.name)} 付款，${esc(m0.name)} 欠全额</option>
+      <option value="custom">自定义分摊</option>
+      <option value="m0_equal">${esc(m0.name)} 付款，两人平均分</option>
+      <option value="m1_equal">${esc(m1.name)} 付款，两人平均分</option>
+      <option value="m0_full_m1">${esc(m0.name)} 付款，${esc(m1.name)} 承担全额</option>
+      <option value="m1_full_m0">${esc(m1.name)} 付款，${esc(m0.name)} 承担全额</option>
     `;
     $('#direct-preset').value = 'custom';
   } else {
@@ -1029,37 +1053,345 @@ function openExpenseModal(expenseId = null) {
     )
     .join('');
 
-  renderSplitInputs(ledger, existing);
+  const initialChecked = existing
+    ? Object.keys(existing.splits || {})
+    : ledger.members.map((m) => m.id);
+  renderSplitInputs(ledger, existing, initialChecked);
   $('#expense-modal').classList.remove('hidden');
 }
 
-function renderSplitInputs(ledger, existing = null) {
-  const mode = $('#exp-split-mode').value;
+function renderSplitInputs(ledger, existing = null, preserveCheckedIds = null) {
+  if (!ledger) return;
+  const mode = $('#exp-split-mode').value || 'equal';
+  const checkedSet = new Set(
+    preserveCheckedIds !== null
+      ? preserveCheckedIds
+      : getCheckedParticipantIds(ledger)
+  );
+  const currencySymbol = (CURRENCIES[ledger.currency] || CURRENCIES.USD).symbol;
+  const checkedList = ledger.members.filter((m) => checkedSet.has(m.id));
+  const equalBpsBase = checkedList.length > 0 ? Math.floor(10000 / checkedList.length) : 0;
+  let equalBpsRem = checkedList.length > 0 ? 10000 - equalBpsBase * checkedList.length : 0;
+  const defaultPercents = {};
+  for (const m of checkedList) {
+    const bps = equalBpsBase + (equalBpsRem > 0 ? 1 : 0);
+    if (equalBpsRem > 0) equalBpsRem -= 1;
+    defaultPercents[m.id] = (bps / 100).toFixed(bps % 100 === 0 ? 0 : 2);
+  }
+
   const container = $('#split-members-list');
   container.innerHTML = ledger.members
     .map((m) => {
-      const checked = existing ? m.id in existing.splits : true;
-      const exactVal = existing && existing.splits[m.id] ? (existing.splits[m.id] / 100).toFixed(2) : '';
-      const shareVal = existing && existing.shares?.[m.id] ? existing.shares[m.id] : 1;
-      const extraInput =
-        mode === 'exact'
-          ? `<input type="number" step="0.01" min="0" class="input" style="width:110px" data-exact-for="${esc(m.id)}" value="${exactVal}" placeholder="0.00" />`
-          : mode === 'shares'
-          ? `<input type="number" step="0.5" min="0" class="input" style="width:90px" data-share-for="${esc(m.id)}" value="${shareVal}" />`
-          : mode === 'full'
-          ? `<span class="text-muted" style="font-size:12px">勾选 1 人承担全额</span>`
-          : `<span class="text-muted" style="font-size:12px">均分</span>`;
+      const checked = checkedSet.has(m.id);
+      const exactVal = existing && existing.splits?.[m.id] ? (existing.splits[m.id] / 100).toFixed(2) : '';
+      const shareVal = existing && existing.shares?.[m.id] !== undefined
+        ? Math.max(0, Math.round(Number(existing.shares[m.id])))
+        : checked
+        ? 1
+        : 0;
+      const pctVal = existing && existing.percents?.[m.id] !== undefined
+        ? existing.percents[m.id]
+        : checked
+        ? defaultPercents[m.id] || ''
+        : '';
+
+      let rightHtml = '';
+      if (mode === 'exact') {
+        rightHtml = `
+          <div class="split-input-group">
+            <div class="split-input-box ${checked ? '' : 'is-disabled'}">
+              <span class="split-input-unit">${esc(currencySymbol)}</span>
+              <input type="number" step="0.01" min="0" inputmode="decimal" data-exact-for="${esc(m.id)}" value="${checked ? esc(exactVal) : ''}" placeholder="0.00" ${checked ? '' : 'disabled'} />
+            </div>
+          </div>
+        `;
+      } else if (mode === 'shares') {
+        rightHtml = `
+          <div class="split-input-group">
+            <div class="split-input-box ${checked ? '' : 'is-disabled'}">
+              <input type="number" step="1" min="0" inputmode="numeric" data-share-for="${esc(m.id)}" value="${checked ? esc(shareVal) : '0'}" ${checked ? '' : 'disabled'} />
+              <span class="split-input-unit">份</span>
+            </div>
+            <span class="split-preview-amt" data-preview-for="${esc(m.id)}">--</span>
+          </div>
+        `;
+      } else if (mode === 'percent') {
+        rightHtml = `
+          <div class="split-input-group">
+            <div class="split-input-box ${checked ? '' : 'is-disabled'}">
+              <input type="number" step="0.01" min="0" max="100" inputmode="decimal" data-percent-for="${esc(m.id)}" value="${checked ? esc(pctVal) : ''}" placeholder="0" ${checked ? '' : 'disabled'} />
+              <span class="split-input-unit">%</span>
+            </div>
+            <span class="split-preview-amt" data-preview-for="${esc(m.id)}">--</span>
+          </div>
+        `;
+      } else {
+        rightHtml = `<span class="split-preview-amt" data-preview-for="${esc(m.id)}">平均分</span>`;
+      }
+
       return `
         <div class="split-item">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0">
             <input type="checkbox" data-part-id="${esc(m.id)}" ${checked ? 'checked' : ''} />
-            <span>${esc(m.name)}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name)}</span>
           </label>
-          ${extraInput}
+          ${rightHtml}
         </div>
       `;
     })
     .join('');
+
+  container.querySelectorAll('[data-part-id]').forEach((box) => {
+    box.addEventListener('change', () => {
+      if ($('#direct-preset')) $('#direct-preset').value = 'custom';
+      const id = box.dataset.partId;
+      const checked = box.checked;
+      const input =
+        container.querySelector(`[data-exact-for="${id}"]`) ||
+        container.querySelector(`[data-share-for="${id}"]`) ||
+        container.querySelector(`[data-percent-for="${id}"]`);
+      if (input) {
+        input.disabled = !checked;
+        input.closest('.split-input-box')?.classList.toggle('is-disabled', !checked);
+        if (checked && input.hasAttribute('data-share-for') && (!input.value || input.value === '0')) {
+          input.value = '1';
+        }
+        if (!checked && input.hasAttribute('data-share-for')) {
+          input.value = '0';
+        }
+        if (!checked && (input.hasAttribute('data-exact-for') || input.hasAttribute('data-percent-for'))) {
+          input.value = '';
+        }
+      }
+      updateSplitLiveSummary(ledger);
+    });
+  });
+
+  container.querySelectorAll('input[type="number"]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      if ($('#direct-preset')) $('#direct-preset').value = 'custom';
+      updateSplitLiveSummary(ledger);
+    });
+  });
+
+  updateSplitLiveSummary(ledger);
+}
+
+function quickFillSplitInputs(ledger) {
+  if (!ledger) return;
+  const mode = $('#exp-split-mode').value || 'equal';
+  const checkedIds = getCheckedParticipantIds(ledger);
+  if (checkedIds.length === 0) return showToast('请先勾选至少 1 位参与成员');
+
+  if (mode === 'exact') {
+    const amountCents = toCents($('#exp-amount').value);
+    if (!amountCents) return showToast('请先输入账单总金额');
+    const splits = computeSplits({ totalCents: amountCents, mode: 'equal', participantIds: checkedIds });
+    for (const id of checkedIds) {
+      const inp = document.querySelector(`[data-exact-for="${id}"]`);
+      if (inp) inp.value = (splits[id] / 100).toFixed(2);
+    }
+  } else if (mode === 'percent') {
+    const base = Math.floor(10000 / checkedIds.length);
+    let rem = 10000 - base * checkedIds.length;
+    for (const id of checkedIds) {
+      const bps = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem -= 1;
+      const inp = document.querySelector(`[data-percent-for="${id}"]`);
+      if (inp) inp.value = (bps / 100).toFixed(bps % 100 === 0 ? 0 : 2);
+    }
+  } else if (mode === 'shares') {
+    for (const id of checkedIds) {
+      const inp = document.querySelector(`[data-share-for="${id}"]`);
+      if (inp) inp.value = '1';
+    }
+  }
+  updateSplitLiveSummary(ledger);
+}
+
+function updateSplitLiveSummary(ledger) {
+  const summaryEl = $('#split-live-summary');
+  if (!summaryEl || !ledger) return;
+
+  const mode = $('#exp-split-mode').value || 'equal';
+  const amountCents = toCents($('#exp-amount').value);
+  const checkedIds = getCheckedParticipantIds(ledger);
+  const cur = ledger.currency || 'USD';
+
+  const setPreviews = (splitsMap) => {
+    for (const m of ledger.members) {
+      const el = document.querySelector(`[data-preview-for="${m.id}"]`);
+      if (!el) continue;
+      if (!checkedIds.includes(m.id)) {
+        el.textContent = formatCents(0, cur);
+      } else if (splitsMap && splitsMap[m.id] !== undefined) {
+        el.textContent = formatCents(splitsMap[m.id], cur);
+      } else {
+        el.textContent = '--';
+      }
+    }
+  };
+
+  summaryEl.className = 'split-live-summary';
+  if (checkedIds.length === 0) {
+    setPreviews(null);
+    summaryEl.classList.add('is-error');
+    summaryEl.innerHTML = '<span>请至少勾选 1 位分摊成员</span>';
+    return;
+  }
+
+  if (mode === 'equal') {
+    if (amountCents) {
+      const splits = computeSplits({ totalCents: amountCents, mode: 'equal', participantIds: checkedIds });
+      setPreviews(splits);
+      const avg = formatCents(Math.round(amountCents / checkedIds.length), cur);
+      summaryEl.classList.add('is-valid');
+      summaryEl.innerHTML = `<span>已选 ${checkedIds.length} 人平均分 · 每人约 ${avg}</span>`;
+    } else {
+      setPreviews(null);
+      summaryEl.innerHTML = `<span>已选 ${checkedIds.length} 人平均分 · 输入金额后自动计算</span>`;
+    }
+    return;
+  }
+
+  if (mode === 'shares') {
+    const sharesMap = {};
+    let hasInvalid = false;
+    let totalShares = 0;
+    for (const id of checkedIds) {
+      const raw = (document.querySelector(`[data-share-for="${id}"]`)?.value ?? '').trim();
+      if (!/^\d+$/.test(raw)) {
+        hasInvalid = true;
+      } else {
+        const n = Number(raw);
+        sharesMap[id] = n;
+        totalShares += n;
+      }
+    }
+    if (hasInvalid) {
+      setPreviews(null);
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = '<span>每人份额必须是非负整数</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">重置为 1 份</button>';
+    } else if (totalShares <= 0) {
+      setPreviews(null);
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = '<span>总份数必须大于 0</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">重置为 1 份</button>';
+    } else {
+      if (amountCents) {
+        const splits = computeSplits({ totalCents: amountCents, mode: 'shares', participantIds: checkedIds, sharesMap });
+        setPreviews(splits);
+      } else {
+        setPreviews(null);
+      }
+      summaryEl.classList.add('is-valid');
+      summaryEl.innerHTML = `<span>共 ${totalShares} 份 · 按整数份额精确分摊</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">全设为 1 份</button>`;
+    }
+    $('#split-quick-fill-btn')?.addEventListener('click', () => quickFillSplitInputs(ledger));
+    return;
+  }
+
+  if (mode === 'exact') {
+    let sum = 0;
+    let hasInvalid = false;
+    for (const id of checkedIds) {
+      const raw = (document.querySelector(`[data-exact-for="${id}"]`)?.value ?? '').trim();
+      if (raw === '') continue;
+      const c = toCents(raw, { allowZero: true });
+      if (c === null) {
+        hasInvalid = true;
+      } else {
+        sum += c;
+      }
+    }
+    if (hasInvalid) {
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = '<span>金额格式有误，最多保留两位小数</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>';
+    } else if (!amountCents) {
+      summaryEl.innerHTML = `<span>已输入 ${formatCents(sum, cur)} · 请先填写上方总金额</span>`;
+    } else if (sum === amountCents) {
+      summaryEl.classList.add('is-valid');
+      summaryEl.innerHTML = `<span>已分配 ${formatCents(sum, cur)} / ${formatCents(amountCents, cur)} · 合计正确</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>`;
+    } else if (sum < amountCents) {
+      summaryEl.classList.add('is-warn');
+      summaryEl.innerHTML = `<span>已分配 ${formatCents(sum, cur)} · 还差 ${formatCents(amountCents - sum, cur)}</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>`;
+    } else {
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = `<span>已分配 ${formatCents(sum, cur)} · 超出 ${formatCents(sum - amountCents, cur)}</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>`;
+    }
+    $('#split-quick-fill-btn')?.addEventListener('click', () => quickFillSplitInputs(ledger));
+    return;
+  }
+
+  if (mode === 'percent') {
+    const percentsMap = {};
+    let totalBps = 0;
+    let hasInvalid = false;
+    for (const id of checkedIds) {
+      const raw = (document.querySelector(`[data-percent-for="${id}"]`)?.value ?? '').trim();
+      if (raw === '') {
+        percentsMap[id] = 0;
+        continue;
+      }
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+        hasInvalid = true;
+      } else {
+        const bps = Math.round(Number(raw) * 100);
+        if (bps < 0 || bps > 10000) hasInvalid = true;
+        else {
+          percentsMap[id] = Number(raw);
+          totalBps += bps;
+        }
+      }
+    }
+    const fmtPct = (bps) => `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+    if (hasInvalid) {
+      setPreviews(null);
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = '<span>百分比必须在 0% 到 100% 之间</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>';
+    } else if (totalBps === 10000) {
+      if (amountCents) {
+        const splits = computeSplits({ totalCents: amountCents, mode: 'percent', participantIds: checkedIds, percentsMap });
+        setPreviews(splits);
+      } else {
+        setPreviews(null);
+      }
+      summaryEl.classList.add('is-valid');
+      summaryEl.innerHTML = '<span>已分配 100% · 合计正确</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>';
+    } else if (totalBps < 10000) {
+      setPreviews(null);
+      summaryEl.classList.add('is-warn');
+      summaryEl.innerHTML = `<span>已分配 ${fmtPct(totalBps)} · 还差 ${fmtPct(10000 - totalBps)}</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>`;
+    } else {
+      setPreviews(null);
+      summaryEl.classList.add('is-error');
+      summaryEl.innerHTML = `<span>已分配 ${fmtPct(totalBps)} · 超出 ${fmtPct(totalBps - 10000)}</span><button type="button" id="split-quick-fill-btn" class="split-quick-fill-btn">平均填入</button>`;
+    }
+    $('#split-quick-fill-btn')?.addEventListener('click', () => quickFillSplitInputs(ledger));
+  }
+}
+
+function applyDirectPreset(ledger) {
+  if (!ledger || ledger.type !== 'direct' || ledger.members.length !== 2) return;
+  const preset = $('#direct-preset').value;
+  if (preset === 'custom') return;
+  const [m0, m1] = ledger.members;
+  if (preset === 'm0_equal') {
+    $('#exp-payer').value = m0.id;
+    setSplitMode('equal');
+    renderSplitInputs(ledger, null, [m0.id, m1.id]);
+  } else if (preset === 'm1_equal') {
+    $('#exp-payer').value = m1.id;
+    setSplitMode('equal');
+    renderSplitInputs(ledger, null, [m0.id, m1.id]);
+  } else if (preset === 'm0_full_m1') {
+    $('#exp-payer').value = m0.id;
+    setSplitMode('equal');
+    renderSplitInputs(ledger, null, [m1.id]);
+  } else if (preset === 'm1_full_m0') {
+    $('#exp-payer').value = m1.id;
+    setSplitMode('equal');
+    renderSplitInputs(ledger, null, [m0.id]);
+  }
 }
 
 function handleSaveExpense(ev) {
@@ -1072,40 +1404,47 @@ function handleSaveExpense(ev) {
   if (!title) return showToast('请输入账单名称');
   if (!amountCents) return showToast('请输入大于 0 的有效金额');
 
-  let mode = $('#exp-split-mode').value;
-  let paidBy = $('#exp-payer').value;
-  let participantIds = [...document.querySelectorAll('[data-part-id]:checked')].map((el) => el.dataset.partId);
+  let mode = $('#exp-split-mode').value || 'equal';
+  const paidBy = $('#exp-payer').value;
+  const participantIds = [...document.querySelectorAll('[data-part-id]:checked')].map((el) => el.dataset.partId);
   const exactCentsMap = {};
   const sharesMap = {};
-  let fullBearerId = null;
+  const percentsMap = {};
 
-  if (ledger.type === 'direct' && ledger.members.length === 2) {
-    const preset = $('#direct-preset').value;
-    const [m0, m1] = ledger.members;
-    if (preset === 'm0_equal') { paidBy = m0.id; mode = 'equal'; participantIds = [m0.id, m1.id]; }
-    else if (preset === 'm1_equal') { paidBy = m1.id; mode = 'equal'; participantIds = [m0.id, m1.id]; }
-    else if (preset === 'm0_full_m1') { paidBy = m0.id; mode = 'full'; fullBearerId = m1.id; }
-    else if (preset === 'm1_full_m0') { paidBy = m1.id; mode = 'full'; fullBearerId = m0.id; }
-  }
-
-  if (mode === 'full' && !fullBearerId) {
-    if (participantIds.length !== 1) return showToast('全额模式请仅勾选 1 位承担人');
-    fullBearerId = participantIds[0];
-  } else if (mode === 'exact') {
+  if (mode === 'exact') {
     for (const id of participantIds) {
-      const c = toCents(document.querySelector(`[data-exact-for="${id}"]`)?.value || '0', { allowZero: true });
-      if (c === null) return showToast('请检查指定金额格式');
+      const raw = (document.querySelector(`[data-exact-for="${id}"]`)?.value ?? '').trim();
+      const c = toCents(raw === '' ? '0' : raw, { allowZero: true });
+      if (c === null) return showToast('请检查指定金额格式，最多保留两位小数');
       exactCentsMap[id] = c;
     }
   } else if (mode === 'shares') {
     for (const id of participantIds) {
-      sharesMap[id] = Number(document.querySelector(`[data-share-for="${id}"]`)?.value || 0);
+      const raw = (document.querySelector(`[data-share-for="${id}"]`)?.value ?? '').trim();
+      if (!/^\d+$/.test(raw)) return showToast('每人份额必须是非负整数');
+      sharesMap[id] = Number(raw);
+    }
+  } else if (mode === 'percent') {
+    for (const id of participantIds) {
+      const raw = (document.querySelector(`[data-percent-for="${id}"]`)?.value ?? '').trim();
+      if (raw !== '' && !/^\d+(\.\d{1,2})?$/.test(raw)) {
+        return showToast('百分比格式有误，请输入 0 到 100 的数字');
+      }
+      percentsMap[id] = raw === '' ? 0 : Number(raw);
     }
   }
 
   let splits;
   try {
-    splits = computeSplits({ totalCents: amountCents, mode, participantIds, exactCentsMap, sharesMap, fullBearerId });
+    splits = computeSplits({
+      totalCents: amountCents,
+      mode,
+      participantIds,
+      exactCentsMap,
+      sharesMap,
+      percentsMap,
+      currency: ledger.currency,
+    });
   } catch (err) {
     return showToast(err.message);
   }
@@ -1118,7 +1457,18 @@ function handleSaveExpense(ev) {
   if (editingExpenseId) {
     const exp = ledger.expenses.find((e) => e.id === editingExpenseId);
     if (exp) {
-      Object.assign(exp, { title, amountCents, paidBy, date, category, notes, splitMode: mode, splits, shares: sharesMap });
+      Object.assign(exp, {
+        title,
+        amountCents,
+        paidBy,
+        date,
+        category,
+        notes,
+        splitMode: mode,
+        splits,
+        shares: sharesMap,
+        percents: percentsMap,
+      });
       ledger.activity.unshift({
         id: `act_${Date.now()}`,
         summary: `${actorName} 更新了「${title}」· ${formatCents(amountCents, ledger.currency)}`,
@@ -1136,6 +1486,7 @@ function handleSaveExpense(ev) {
       splitMode: mode,
       splits,
       shares: sharesMap,
+      percents: percentsMap,
       notes,
       settledAt: null,
       settledBySettlementIds: [],
@@ -1508,7 +1859,17 @@ async function init() {
 
   $('#add-expense-btn').addEventListener('click', () => openExpenseModal(null));
   $('#fab-add-btn').addEventListener('click', () => openExpenseModal(null));
-  $('#exp-split-mode').addEventListener('change', () => renderSplitInputs(getSelectedLedger()));
+  document.querySelectorAll('.split-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setSplitMode(btn.dataset.splitMode, { resetPreset: true });
+      renderSplitInputs(getSelectedLedger());
+    });
+  });
+  $('#exp-amount').addEventListener('input', () => updateSplitLiveSummary(getSelectedLedger()));
+  $('#direct-preset').addEventListener('change', () => applyDirectPreset(getSelectedLedger()));
+  $('#exp-payer').addEventListener('change', () => {
+    if ($('#direct-preset')) $('#direct-preset').value = 'custom';
+  });
   $('#expense-form').addEventListener('submit', handleSaveExpense);
   $('#close-exp-modal').addEventListener('click', () => $('#expense-modal').classList.add('hidden'));
 
@@ -1654,7 +2015,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=16')
+      .register('./sw.js?v=17')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});

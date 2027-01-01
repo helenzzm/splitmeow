@@ -45,7 +45,8 @@ export function formatCents(cents, currencyCode = 'USD', { showSign = false } = 
  * Modes:
  * - "equal": deterministic penny distribution
  * - "exact": exact cents map validated against totalCents
- * - "shares": proportional split using largest-remainder method
+ * - "shares": integer-multiple proportional split using largest-remainder method
+ * - "percent": percentage split validated to sum to exactly 100%
  * - "full": 1-on-1 preset where a single beneficiary bears 100% of totalCents
  */
 export function computeSplits({
@@ -54,7 +55,9 @@ export function computeSplits({
   participantIds,
   exactCentsMap = {},
   sharesMap = {},
+  percentsMap = {},
   fullBearerId = null,
+  currency = 'USD',
 }) {
   if (!Number.isInteger(totalCents) || totalCents <= 0) {
     throw new Error('总金额必须是大于 0 的有效金额');
@@ -88,7 +91,7 @@ export function computeSplits({
     for (const id of uniqueIds) {
       const val = exactCentsMap[id];
       if (!Number.isInteger(val) || val < 0) {
-        throw new Error('指定金额必须是非负整数分');
+        throw new Error('指定金额必须是非负有效数字');
       }
       if (val > 0) {
         splits[id] = val;
@@ -96,7 +99,9 @@ export function computeSplits({
       }
     }
     if (sum !== totalCents) {
-      throw new Error(`分摊金额合计 (${sum}) 与总金额 (${totalCents}) 不一致`);
+      throw new Error(
+        `分摊金额合计 ${formatCents(sum, currency)} 与总金额 ${formatCents(totalCents, currency)} 不一致`
+      );
     }
     if (Object.keys(splits).length === 0) {
       throw new Error('至少需要一位成员承担大于 0 的金额');
@@ -106,9 +111,10 @@ export function computeSplits({
 
   if (mode === 'shares') {
     const weights = uniqueIds.map((id) => {
-      const w = Number(sharesMap[id] ?? 0);
-      if (!Number.isFinite(w) || w < 0) {
-        throw new Error('份数必须是非负数字');
+      const rawVal = sharesMap[id] ?? 0;
+      const w = Number(rawVal);
+      if (!Number.isInteger(w) || w < 0) {
+        throw new Error('每人份额必须是非负整数');
       }
       return { id, weight: w };
     });
@@ -121,6 +127,44 @@ export function computeSplits({
       .filter((item) => item.weight > 0)
       .map((item) => {
         const exact = (totalCents * item.weight) / totalWeight;
+        const floored = Math.floor(exact);
+        return { id: item.id, floored, frac: exact - floored };
+      });
+
+    const remainder = totalCents - raw.reduce((acc, item) => acc + item.floored, 0);
+    const ranked = [...raw].sort((a, b) => b.frac - a.frac);
+    const bonusSet = new Set(ranked.slice(0, remainder).map((r) => r.id));
+
+    for (const item of raw) {
+      splits[item.id] = item.floored + (bonusSet.has(item.id) ? 1 : 0);
+    }
+    return splits;
+  }
+
+  if (mode === 'percent') {
+    const entries = uniqueIds.map((id) => {
+      const rawVal = percentsMap[id];
+      const cleaned = rawVal === undefined || rawVal === null || rawVal === '' ? '0' : String(rawVal).trim();
+      if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) {
+        throw new Error('百分比必须是 0 到 100 之间的数字，最多保留两位小数');
+      }
+      const bps = Math.round(Number(cleaned) * 100);
+      if (!Number.isInteger(bps) || bps < 0 || bps > 10000) {
+        throw new Error('每人百分比必须在 0% 到 100% 之间');
+      }
+      return { id, bps };
+    });
+
+    const totalBps = entries.reduce((acc, item) => acc + item.bps, 0);
+    if (totalBps !== 10000) {
+      const pctText = (totalBps / 100).toFixed(totalBps % 100 === 0 ? 0 : 2);
+      throw new Error(`百分比合计必须为 100%，当前合计为 ${pctText}%`);
+    }
+
+    const raw = entries
+      .filter((item) => item.bps > 0)
+      .map((item) => {
+        const exact = (totalCents * item.bps) / 10000;
         const floored = Math.floor(exact);
         return { id: item.id, floored, frac: exact - floored };
       });

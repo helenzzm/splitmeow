@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=16" />
+  <link rel="stylesheet" href="./src/styles.css?v=17" />
 </head>
 <body>
   <div class="app-container">
@@ -272,17 +272,19 @@
           </div>
         </div>
         <div>
-          <label class="field-label" for="exp-split-mode">分摊方式</label>
-          <select id="exp-split-mode" class="select">
-            <option value="equal">均分</option>
-            <option value="exact">按指定金额</option>
-            <option value="shares">按份数 / 权重</option>
-            <option value="full">单人承担全额</option>
-          </select>
+          <label class="field-label">分摊方式</label>
+          <input type="hidden" id="exp-split-mode" value="equal" />
+          <div id="split-mode-tabs" class="split-mode-seg" role="tablist" aria-label="分摊方式">
+            <button type="button" class="split-mode-btn active" data-split-mode="equal">平均分</button>
+            <button type="button" class="split-mode-btn" data-split-mode="shares">按份数</button>
+            <button type="button" class="split-mode-btn" data-split-mode="exact">按金额</button>
+            <button type="button" class="split-mode-btn" data-split-mode="percent">按百分比</button>
+          </div>
         </div>
         <div>
           <label class="field-label">参与分摊成员</label>
           <div id="split-members-list" class="split-list"></div>
+          <div id="split-live-summary" class="split-live-summary"></div>
         </div>
         <div>
           <label class="field-label" for="exp-notes">备注</label>
@@ -510,6 +512,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=16"></script>
+  <script type="module" src="./src/app.js?v=17"></script>
 </body>
 </html>
