@@ -1,13 +1,12 @@
 /**
- * Path 1 ($0, No-Credit-Card) Firebase Spark Cloud Adapter for Splitmeow
- * Uses Firebase Auth (Google Sign-In) + Cloud Firestore (Spark free tier, no credit card).
+ * Firebase Spark Cloud Adapter for Splitmeow
+ * Real Google-account-linked friend requests, friend invite links,
+ * confirmed friendships, 1-on-1 direct ledgers, and group invites.
  */
 
 const CONFIG_KEY = 'splitmeow_firebase_cfg';
 const FB_VERSION = '11.3.1';
 
-// Public Firebase Web App configuration for project "splitmeow" (Spark free plan).
-// Security is enforced server-side by Google Sign-In + firestore.rules, not by hiding this config.
 export const DEFAULT_FIREBASE_CONFIG = {
   apiKey: 'AIzaSyA4SMuJdWaIMSNQEGJlwknmk8hONF9xKYY',
   authDomain: 'splitmeow.firebaseapp.com',
@@ -46,6 +45,10 @@ export function generateInviteCode(prefix = 'SM') {
   return `${prefix}-${code}`;
 }
 
+export function buildPairId(uidA, uidB) {
+  return [String(uidA), String(uidB)].sort().join('_');
+}
+
 export function getSavedFirebaseConfig() {
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
@@ -57,27 +60,19 @@ export function getSavedFirebaseConfig() {
   return DEFAULT_FIREBASE_CONFIG;
 }
 
-export function saveFirebaseConfig(configObj) {
-  if (!configObj?.apiKey || !configObj?.authDomain || !configObj?.projectId) {
-    throw new Error('Firebase 配置缺少 apiKey、authDomain 或 projectId');
-  }
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(configObj));
-}
-
-export function clearFirebaseConfig() {
-  localStorage.removeItem(CONFIG_KEY);
-}
-
 function buildErrorInfo(err, operationType, path, auth) {
   const user = auth?.currentUser;
   return {
     error: err?.message || String(err),
     operationType,
     path,
-    authInfo: user
-      ? { userId: user.uid, email: user.email }
-      : { userId: null, email: null },
+    authInfo: user ? { userId: user.uid, email: user.email } : { userId: null, email: null },
   };
+}
+
+function cleanDisplayName(user) {
+  const raw = user?.displayName || user?.email?.split('@')[0] || '用户';
+  return String(raw).trim().slice(0, 80) || '用户';
 }
 
 export class FirebaseSparkAdapter {
@@ -88,7 +83,7 @@ export class FirebaseSparkAdapter {
     this.db = null;
     this.fbAuth = null;
     this.fbStore = null;
-    this.unsubscribe = null;
+    this.unsubs = [];
   }
 
   async init() {
@@ -104,6 +99,13 @@ export class FirebaseSparkAdapter {
     this.db = fbStore.getFirestore(this.app);
   }
 
+  clearSubscriptions() {
+    this.unsubs.forEach((u) => {
+      try { u(); } catch {}
+    });
+    this.unsubs = [];
+  }
+
   onAuthChange(cb) {
     return this.fbAuth.onAuthStateChanged(this.auth, cb);
   }
@@ -115,36 +117,359 @@ export class FirebaseSparkAdapter {
   }
 
   async signOut() {
-    if (this.unsubscribe) {
-      this.unsubscribe();
-      this.unsubscribe = null;
-    }
+    this.clearSubscriptions();
     await this.fbAuth.signOut(this.auth);
   }
 
-  subscribeLedgers(uid, onUpdate, onError) {
-    if (this.unsubscribe) this.unsubscribe();
-    const q = this.fbStore.query(
-      this.fbStore.collection(this.db, 'ledgers'),
-      this.fbStore.where('memberUids', 'array-contains', uid)
-    );
-    this.unsubscribe = this.fbStore.onSnapshot(
-      q,
-      (snap) => {
-        const ledgers = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
-        onUpdate(ledgers);
-      },
-      (err) => {
-        const info = buildErrorInfo(err, 'list', 'ledgers', this.auth);
-        console.error('FirestoreErrorInfo', JSON.stringify(info));
-        onError?.(err, info);
-      }
-    );
-    return this.unsubscribe;
+  /**
+   * Registers the signed-in Google user's profile and verified email lookup entry.
+   */
+  async ensureUserProfile(user) {
+    if (!user?.uid || !user?.email) return;
+    const nowIso = new Date().toISOString();
+    const emailLower = user.email.trim().toLowerCase();
+    const displayName = cleanDisplayName(user);
+
+    await Promise.all([
+      this.fbStore.setDoc(this.fbStore.doc(this.db, 'users', user.uid), {
+        uid: user.uid,
+        displayName,
+        email: emailLower,
+        updatedAt: nowIso,
+      }),
+      this.fbStore.setDoc(this.fbStore.doc(this.db, 'emailLookup', emailLower), {
+        uid: user.uid,
+        displayName,
+        updatedAt: nowIso,
+      }),
+    ]);
   }
 
+  /**
+   * Subscribe to all real-time streams for the authenticated user:
+   * ledgers, confirmed friendships, incoming/outgoing friend requests,
+   * pending friend invite links, and incoming group invites.
+   */
+  subscribeUserData(uid, callbacks) {
+    this.clearSubscriptions();
+    const {
+      onLedgers,
+      onFriendships,
+      onIncomingRequests,
+      onOutgoingRequests,
+      onSentFriendInvites,
+      onGroupInvites,
+      onError,
+    } = callbacks;
+
+    const listen = (queryObj, pathLabel, handler) => {
+      const unsub = this.fbStore.onSnapshot(
+        queryObj,
+        (snap) => handler(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        (err) => {
+          const info = buildErrorInfo(err, 'list', pathLabel, this.auth);
+          console.error('FirestoreErrorInfo', JSON.stringify(info));
+          onError?.(err, info);
+        }
+      );
+      this.unsubs.push(unsub);
+    };
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'ledgers'),
+        this.fbStore.where('memberUids', 'array-contains', uid)
+      ),
+      'ledgers',
+      (rows) => {
+        rows.sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+        onLedgers?.(rows);
+      }
+    );
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'friendships'),
+        this.fbStore.where('uids', 'array-contains', uid)
+      ),
+      'friendships',
+      (rows) => onFriendships?.(rows)
+    );
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'friendRequests'),
+        this.fbStore.where('toUid', '==', uid)
+      ),
+      'friendRequests',
+      (rows) => onIncomingRequests?.(rows.filter((r) => r.status === 'pending'))
+    );
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'friendRequests'),
+        this.fbStore.where('fromUid', '==', uid)
+      ),
+      'friendRequests',
+      (rows) => onOutgoingRequests?.(rows.filter((r) => r.status === 'pending'))
+    );
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'friendInvites'),
+        this.fbStore.where('fromUid', '==', uid)
+      ),
+      'friendInvites',
+      (rows) => onSentFriendInvites?.(rows.filter((r) => !r.usedBy))
+    );
+
+    listen(
+      this.fbStore.query(
+        this.fbStore.collection(this.db, 'groupInvites'),
+        this.fbStore.where('toUid', '==', uid)
+      ),
+      'groupInvites',
+      (rows) => onGroupInvites?.(rows.filter((r) => r.status === 'pending'))
+    );
+  }
+
+  /**
+   * Look up a registered Splitmeow user by exact Google email.
+   * Returns { found: true, uid, displayName } or { found: false }.
+   */
+  async lookupUserByEmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      throw new Error('请输入有效的 Google 邮箱地址');
+    }
+    const snap = await this.fbStore.getDoc(this.fbStore.doc(this.db, 'emailLookup', clean));
+    if (!snap.exists()) return { found: false, email: clean };
+    const data = snap.data();
+    return { found: true, uid: data.uid, displayName: data.displayName, email: clean };
+  }
+
+  /**
+   * Send a real friend request to a registered Splitmeow user.
+   */
+  async sendFriendRequest(currentUser, target, currency = 'USD') {
+    if (target.uid === currentUser.uid) throw new Error('不能添加自己为好友');
+    const pairId = buildPairId(currentUser.uid, target.uid);
+    const existingFriendship = await this.fbStore.getDoc(this.fbStore.doc(this.db, 'friendships', pairId));
+    if (existingFriendship.exists()) throw new Error('你们已经是好友了');
+
+    const nowIso = new Date().toISOString();
+    const requestId = `${currentUser.uid}_${target.uid}`;
+    const ref = this.fbStore.doc(this.db, 'friendRequests', requestId);
+    const existingReq = await this.fbStore.getDoc(ref);
+
+    if (existingReq.exists()) {
+      const st = existingReq.data().status;
+      if (st === 'pending') throw new Error('已经发送过好友申请，等待对方同意');
+      if (st === 'declined') {
+        await this.fbStore.updateDoc(ref, { status: 'pending', updatedAt: nowIso });
+        return requestId;
+      }
+    }
+
+    await this.fbStore.setDoc(ref, {
+      id: requestId,
+      fromUid: currentUser.uid,
+      fromName: cleanDisplayName(currentUser),
+      fromEmail: currentUser.email.trim().toLowerCase(),
+      toUid: target.uid,
+      toName: String(target.displayName || '朋友').slice(0, 80),
+      currency: currency || 'USD',
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    return requestId;
+  }
+
+  /**
+   * Accept an incoming friend request: marks accepted, creates mutual friendship,
+   * and creates the real 2-account 1-on-1 direct ledger immediately.
+   */
+  async acceptFriendRequest(req, currentUser) {
+    const nowIso = new Date().toISOString();
+    const pairId = buildPairId(req.fromUid, currentUser.uid);
+    const directLedgerId = generateSecureId('dir');
+    const myName = cleanDisplayName(currentUser);
+    const friendName = String(req.fromName || '好友').slice(0, 80);
+
+    const uids = [req.fromUid, currentUser.uid].sort();
+    const memberMap = {
+      [req.fromUid]: { id: req.fromUid, name: friendName, color: '#2563eb' },
+      [currentUser.uid]: { id: currentUser.uid, name: myName, color: '#0f766e' },
+    };
+    const members = uids.map((id) => memberMap[id]);
+
+    // 1. Mark request accepted
+    await this.fbStore.updateDoc(this.fbStore.doc(this.db, 'friendRequests', req.id), {
+      status: 'accepted',
+      updatedAt: nowIso,
+    });
+
+    // 2. Create confirmed friendship with proof of accepted request
+    const friendshipRef = this.fbStore.doc(this.db, 'friendships', pairId);
+    const existingFs = await this.fbStore.getDoc(friendshipRef);
+    let finalLedgerId = directLedgerId;
+
+    if (existingFs.exists()) {
+      finalLedgerId = existingFs.data().directLedgerId;
+    } else {
+      await this.fbStore.setDoc(friendshipRef, {
+        id: pairId,
+        uids,
+        members,
+        directLedgerId,
+        createdBy: currentUser.uid,
+        createdAt: nowIso,
+        proofType: 'request',
+        proofId: req.id,
+      });
+
+      // 3. Create 1-on-1 direct ledger bound to both real Google UIDs
+      await this.fbStore.setDoc(this.fbStore.doc(this.db, 'ledgers', directLedgerId), {
+        id: directLedgerId,
+        type: 'direct',
+        name: `${friendName} & ${myName}`.slice(0, 80),
+        icon: 'direct',
+        currency: req.currency || 'USD',
+        inviteCode: generateInviteCode('DM'),
+        friendshipId: pairId,
+        createdBy: currentUser.uid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        memberUids: uids,
+        members,
+        joinProofs: {},
+        expenses: [],
+        settlements: [],
+        activity: [
+          {
+            id: `act_${Date.now()}`,
+            summary: `${myName} 与 ${friendName} 已成为好友并开通 1 对 1 账本`,
+            timestamp: nowIso.slice(0, 10),
+          },
+        ],
+      });
+    }
+
+    return finalLedgerId;
+  }
+
+  async declineFriendRequest(reqId) {
+    await this.fbStore.updateDoc(this.fbStore.doc(this.db, 'friendRequests', reqId), {
+      status: 'declined',
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async cancelFriendRequest(reqId) {
+    await this.fbStore.deleteDoc(this.fbStore.doc(this.db, 'friendRequests', reqId));
+  }
+
+  /**
+   * Create a one-time invite link for a friend who hasn't registered on Splitmeow yet.
+   */
+  async createFriendInviteLink(currentUser, currency = 'USD') {
+    const code = generateInviteCode('FR');
+    const nowIso = new Date().toISOString();
+    await this.fbStore.setDoc(this.fbStore.doc(this.db, 'friendInvites', code), {
+      code,
+      fromUid: currentUser.uid,
+      fromName: cleanDisplayName(currentUser),
+      currency: currency || 'USD',
+      usedBy: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    return code;
+  }
+
+  async revokeFriendInvite(code) {
+    await this.fbStore.deleteDoc(this.fbStore.doc(this.db, 'friendInvites', code));
+  }
+
+  /**
+   * Claim a one-time friend invite link: marks invite used, creates mutual friendship,
+   * and creates the real 2-account 1-on-1 direct ledger immediately.
+   */
+  async claimFriendInvite(code, currentUser) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const invRef = this.fbStore.doc(this.db, 'friendInvites', cleanCode);
+    const invSnap = await this.fbStore.getDoc(invRef);
+    if (!invSnap.exists()) throw new Error('好友邀请链接无效或已撤销');
+
+    const inv = invSnap.data();
+    if (inv.fromUid === currentUser.uid) throw new Error('这是你自己发出的好友邀请链接');
+    if (inv.usedBy && inv.usedBy !== currentUser.uid) throw new Error('该好友邀请链接已被使用');
+
+    const pairId = buildPairId(inv.fromUid, currentUser.uid);
+    const friendshipRef = this.fbStore.doc(this.db, 'friendships', pairId);
+    const existingFs = await this.fbStore.getDoc(friendshipRef);
+    if (existingFs.exists()) {
+      return existingFs.data().directLedgerId;
+    }
+
+    const nowIso = new Date().toISOString();
+    const directLedgerId = generateSecureId('dir');
+    const myName = cleanDisplayName(currentUser);
+    const friendName = String(inv.fromName || '好友').slice(0, 80);
+    const uids = [inv.fromUid, currentUser.uid].sort();
+    const memberMap = {
+      [inv.fromUid]: { id: inv.fromUid, name: friendName, color: '#2563eb' },
+      [currentUser.uid]: { id: currentUser.uid, name: myName, color: '#0f766e' },
+    };
+    const members = uids.map((id) => memberMap[id]);
+
+    if (!inv.usedBy) {
+      await this.fbStore.updateDoc(invRef, { usedBy: currentUser.uid, updatedAt: nowIso });
+    }
+
+    await this.fbStore.setDoc(friendshipRef, {
+      id: pairId,
+      uids,
+      members,
+      directLedgerId,
+      createdBy: currentUser.uid,
+      createdAt: nowIso,
+      proofType: 'invite',
+      proofId: cleanCode,
+    });
+
+    await this.fbStore.setDoc(this.fbStore.doc(this.db, 'ledgers', directLedgerId), {
+      id: directLedgerId,
+      type: 'direct',
+      name: `${friendName} & ${myName}`.slice(0, 80),
+      icon: 'direct',
+      currency: inv.currency || 'USD',
+      inviteCode: generateInviteCode('DM'),
+      friendshipId: pairId,
+      createdBy: currentUser.uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      memberUids: uids,
+      members,
+      joinProofs: {},
+      expenses: [],
+      settlements: [],
+      activity: [
+        {
+          id: `act_${Date.now()}`,
+          summary: `${myName} 通过邀请链接与 ${friendName} 成为好友`,
+          timestamp: nowIso.slice(0, 10),
+        },
+      ],
+    });
+
+    return directLedgerId;
+  }
+
+  /**
+   * Save a ledger (create group or update expenses/settlements on any ledger).
+   */
   async saveLedger(ledger, currentUid) {
     const nowIso = new Date().toISOString();
     const createdBy = ledger.createdBy || currentUid;
@@ -159,7 +484,7 @@ export class FirebaseSparkAdapter {
       id: ledger.id,
       type: ledger.type,
       name: String(ledger.name || '').slice(0, 80),
-      icon: String(ledger.icon || (ledger.type === 'direct' ? '👤' : '✈️')).slice(0, 16),
+      icon: String(ledger.icon || (ledger.type === 'direct' ? 'direct' : 'trip')).slice(0, 16),
       currency: ledger.currency || 'USD',
       inviteCode,
       createdBy,
@@ -172,32 +497,63 @@ export class FirebaseSparkAdapter {
       settlements: ledger.settlements || [],
       activity: ledger.activity || [],
     };
+    if (ledger.friendshipId) payload.friendshipId = ledger.friendshipId;
 
-    try {
-      await this.fbStore.setDoc(this.fbStore.doc(this.db, 'ledgers', ledger.id), payload);
-    } catch (err) {
-      const info = buildErrorInfo(err, 'write', `ledgers/${ledger.id}`, this.auth);
-      console.error('FirestoreErrorInfo', JSON.stringify(info));
-      throw err;
-    }
+    await this.fbStore.setDoc(this.fbStore.doc(this.db, 'ledgers', ledger.id), payload);
 
-    if (createdBy === currentUid) {
-      try {
-        await this.fbStore.setDoc(this.fbStore.doc(this.db, 'invites', inviteCode), {
-          ledgerId: ledger.id,
-          createdBy: currentUid,
-          updatedAt: nowIso,
-        });
-      } catch (err) {
-        const info = buildErrorInfo(err, 'write', `invites/${inviteCode}`, this.auth);
-        console.error('FirestoreErrorInfo', JSON.stringify(info));
-      }
+    if (ledger.type === 'group' && createdBy === currentUid) {
+      await this.fbStore.setDoc(this.fbStore.doc(this.db, 'invites', inviteCode), {
+        ledgerId: ledger.id,
+        createdBy: currentUid,
+        updatedAt: nowIso,
+      });
     }
 
     Object.assign(ledger, payload);
   }
 
-  async joinByInviteCode(inviteCode, user) {
+  /**
+   * Send an in-app group invite to a confirmed real friend.
+   */
+  async sendGroupInvite(ledger, friendUid, friendshipId, currentUser) {
+    const nowIso = new Date().toISOString();
+    const inviteId = `${ledger.id}_${friendUid}`;
+    await this.fbStore.setDoc(this.fbStore.doc(this.db, 'groupInvites', inviteId), {
+      id: inviteId,
+      ledgerId: ledger.id,
+      ledgerName: String(ledger.name || '').slice(0, 80),
+      ledgerIcon: String(ledger.icon || 'trip').slice(0, 16),
+      inviteCode: ledger.inviteCode,
+      fromUid: currentUser.uid,
+      fromName: cleanDisplayName(currentUser),
+      toUid: friendUid,
+      friendshipId,
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  async acceptGroupInvite(groupInvite, currentUser) {
+    await this.joinGroupByInviteCode(groupInvite.inviteCode, currentUser);
+    await this.fbStore.updateDoc(this.fbStore.doc(this.db, 'groupInvites', groupInvite.id), {
+      status: 'accepted',
+      updatedAt: new Date().toISOString(),
+    });
+    return groupInvite.ledgerId;
+  }
+
+  async declineGroupInvite(groupInviteId) {
+    await this.fbStore.updateDoc(this.fbStore.doc(this.db, 'groupInvites', groupInviteId), {
+      status: 'declined',
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Join a group ledger by invite code using joinProofs verification.
+   */
+  async joinGroupByInviteCode(inviteCode, user) {
     const code = String(inviteCode || '').trim().toUpperCase();
     if (!code) throw new Error('请输入邀请码');
     const inviteSnap = await this.fbStore.getDoc(this.fbStore.doc(this.db, 'invites', code));
@@ -205,19 +561,14 @@ export class FirebaseSparkAdapter {
 
     const { ledgerId } = inviteSnap.data();
     const ledgerRef = this.fbStore.doc(this.db, 'ledgers', ledgerId);
-    const displayName = String(user.displayName || user.email?.split('@')[0] || '新朋友').trim().slice(0, 80) || '新朋友';
-    try {
-      await this.fbStore.updateDoc(ledgerRef, {
-        memberUids: this.fbStore.arrayUnion(user.uid),
-        members: this.fbStore.arrayUnion({ id: user.uid, name: displayName, color: '#2563eb' }),
-        [`joinProofs.${user.uid}`]: code,
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      const info = buildErrorInfo(err, 'update', `ledgers/${ledgerId}`, this.auth);
-      console.error('FirestoreErrorInfo', JSON.stringify(info));
-      throw err;
-    }
+    const displayName = cleanDisplayName(user);
+
+    await this.fbStore.updateDoc(ledgerRef, {
+      memberUids: this.fbStore.arrayUnion(user.uid),
+      members: this.fbStore.arrayUnion({ id: user.uid, name: displayName, color: '#2563eb' }),
+      [`joinProofs.${user.uid}`]: code,
+      updatedAt: new Date().toISOString(),
+    });
     return ledgerId;
   }
 }

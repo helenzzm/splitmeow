@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=7" />
+  <link rel="stylesheet" href="./src/styles.css?v=8" />
 </head>
 <body>
   <div class="app-container">
@@ -26,11 +26,17 @@
         </div>
       </div>
       <div class="header-actions">
-        <button id="google-auth-btn" class="btn btn-primary btn-sm">Google 登录同步</button>
+        <button id="google-auth-btn" class="btn btn-primary btn-sm">Google 登录</button>
         <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
         <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">安装到桌面</button>
       </div>
     </header>
+
+    <!-- Pending Invite Link Banner when not yet signed in -->
+    <div id="pending-invite-banner" class="invite-banner hidden">
+      <span>你收到了一份 Splitmeow 邀请，先使用 Google 登录即可自动加入</span>
+      <button id="banner-login-btn" class="btn btn-primary btn-sm btn-pill">立即登录</button>
+    </div>
 
     <!-- Apple iOS UISegmentedControl Page Switcher -->
     <nav id="top-page-nav" class="page-switcher" aria-label="主导航">
@@ -41,6 +47,7 @@
         </svg>
         <span>好友</span>
         <span id="nav-friends-count" class="nav-count">0</span>
+        <span id="nav-friends-dot" class="nav-dot hidden"></span>
       </button>
       <button class="page-switch-btn" data-page="groups">
         <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -51,11 +58,15 @@
         </svg>
         <span>群组</span>
         <span id="nav-groups-count" class="nav-count">0</span>
+        <span id="nav-groups-dot" class="nav-dot hidden"></span>
       </button>
     </nav>
 
     <!-- PAGE 1: 1-on-1 Friends List ONLY -->
     <section id="view-friends" class="page-view">
+      <!-- Incoming Friend Requests -->
+      <div id="incoming-requests-box" class="requests-card hidden"></div>
+
       <div class="list-summary-card">
         <div class="list-summary-top">
           <div>
@@ -84,10 +95,16 @@
       </div>
 
       <div id="direct-list" class="ledger-card-list"></div>
+
+      <!-- Outgoing Pending Requests & Unclaimed Invite Links -->
+      <div id="outgoing-requests-box" class="requests-card hidden"></div>
     </section>
 
     <!-- PAGE 2: Multi-person Groups List ONLY -->
     <section id="view-groups" class="page-view hidden">
+      <!-- Incoming Group Invites -->
+      <div id="group-invites-box" class="requests-card hidden"></div>
+
       <div class="list-summary-card">
         <div class="list-summary-top">
           <div>
@@ -167,7 +184,7 @@
           </div>
         </div>
 
-        <div class="perspective-bar">
+        <div id="perspective-bar-wrap" class="perspective-bar">
           <span>视角：</span>
           <div id="perspective-pills" style="display:flex;flex-wrap:wrap;gap:6px"></div>
         </div>
@@ -184,7 +201,7 @@
     </section>
   </div>
 
-  <!-- Native iOS Frosted Glass Bottom Tab Bar -->
+  <!-- Native iOS Translucent Bottom Tab Bar -->
   <nav id="bottom-tab-bar" class="bottom-tab-bar" aria-label="底部导航">
     <button class="bottom-tab-btn active" data-page="friends">
       <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -204,7 +221,7 @@
     </button>
   </nav>
 
-  <!-- Floating Add Button (ONLY inside detail view on mobile) -->
+  <!-- Floating Add Button -->
   <button id="fab-add-btn" class="fab hidden">
     <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     <span>记一笔</span>
@@ -298,30 +315,40 @@
   <div id="join-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>通过邀请码加入朋友账本</h3>
+        <h3>通过邀请码加入</h3>
         <button id="close-join-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <form id="join-form" class="form-grid">
         <div>
-          <label class="field-label" for="join-code-input">粘贴朋友分享的邀请码</label>
-          <input id="join-code-input" class="input" required placeholder="例如：GP-A8K9X2M4P1" />
+          <label class="field-label" for="join-code-input">粘贴好友或群组邀请码</label>
+          <input id="join-code-input" class="input" required placeholder="例如：FR-A8K9X2M4P1 或 GP-..." />
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">加入并同步</button>
       </form>
     </div>
   </div>
 
-  <!-- Add Friend Modal -->
+  <!-- Real-Account Add Friend Modal -->
   <div id="friend-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>添加 1 对 1 好友</h3>
+        <h3>通过 Google 账号添加好友</h3>
         <button id="close-friend-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
+
+      <!-- Prompt to sign in if not authenticated -->
+      <div id="friend-auth-gate" class="hidden" style="margin-top:14px;display:grid;gap:12px">
+        <p style="margin:0;font-size:14px;color:var(--text-muted)">
+          添加真实好友需要先登录你的 Google 账号，好友同意后双方的 1 对 1 账本会自动实时同步。
+        </p>
+        <button id="friend-gate-login-btn" class="btn btn-primary" style="width:100%;padding:12px">使用 Google 登录</button>
+      </div>
+
+      <!-- Real email search & invite form when authenticated -->
       <form id="friend-form" class="form-grid">
         <div>
-          <label class="field-label" for="new-friend-name">朋友昵称</label>
-          <input id="new-friend-name" class="input" required placeholder="例如：小王" />
+          <label class="field-label" for="new-friend-email">朋友的 Google 邮箱</label>
+          <input id="new-friend-email" class="input" type="email" required placeholder="friend@gmail.com" />
         </div>
         <div>
           <label class="field-label" for="new-friend-currency">默认币种</label>
@@ -334,8 +361,17 @@
             <option value="CAD">CAD CA$ 加元</option>
           </select>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">开始 1 对 1 记账</button>
+        <button type="submit" id="friend-submit-btn" class="btn btn-primary" style="width:100%;padding:12px">查找并发送好友申请</button>
       </form>
+
+      <!-- Shown when email is not yet registered on Splitmeow -->
+      <div id="friend-unregistered-box" class="hidden" style="margin-top:14px;padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
+        <div style="font-size:14px;font-weight:600">该邮箱尚未登录过 Splitmeow</div>
+        <p style="margin:0;font-size:13px;color:var(--text-muted)">
+          生成一个专属好友邀请链接发给对方，朋友用 Google 登录后就会自动成为你的好友并开通 1 对 1 账本。
+        </p>
+        <button id="create-friend-invite-btn" type="button" class="btn btn-primary" style="width:100%;padding:10px">生成并复制好友邀请链接</button>
+      </div>
     </div>
   </div>
 
@@ -346,6 +382,14 @@
         <h3>新建多人记账群组</h3>
         <button id="close-group-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
+
+      <div id="group-auth-gate" class="hidden" style="margin-top:14px;display:grid;gap:12px">
+        <p style="margin:0;font-size:14px;color:var(--text-muted)">
+          创建云端多人小组需要先登录你的 Google 账号，之后即可直接邀请已添加的真实好友。
+        </p>
+        <button id="group-gate-login-btn" class="btn btn-primary" style="width:100%;padding:12px">使用 Google 登录</button>
+      </div>
+
       <form id="group-form" class="form-grid">
         <div class="form-row-2">
           <div>
@@ -375,10 +419,10 @@
           </select>
         </div>
         <div>
-          <label class="field-label" for="new-group-members">朋友昵称，多个用逗号隔开</label>
-          <input id="new-group-members" class="input" placeholder="例如：小林, 阿杰, Mia" />
+          <label class="field-label">从已添加的好友中勾选邀请</label>
+          <div id="group-friends-picker" class="split-list"></div>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组并发送邀请</button>
       </form>
     </div>
   </div>
@@ -400,6 +444,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=7"></script>
+  <script type="module" src="./src/app.js?v=8"></script>
 </body>
 </html>

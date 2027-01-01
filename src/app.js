@@ -20,20 +20,16 @@ import {
   FirebaseSparkAdapter,
 } from './firebase-spark-adapter.js';
 
-// Apple iOS Contacts-inspired soft gradient palettes
 const AVATAR_GRADIENTS = [
-  'linear-gradient(180deg, #34d399 0%, #0d9488 100%)', // Mint -> Teal
-  'linear-gradient(180deg, #60a5fa 0%, #2563eb 100%)', // Sky -> iOS Blue
-  'linear-gradient(180deg, #fb923c 0%, #ea580c 100%)', // Peach -> iOS Orange
-  'linear-gradient(180deg, #f472b6 0%, #db2777 100%)', // Rose -> iOS Pink
-  'linear-gradient(180deg, #a78bfa 0%, #6366f1 100%)', // Soft Indigo
-  'linear-gradient(180deg, #38bdf8 0%, #0284c7 100%)', // Cyan -> Ocean
-  'linear-gradient(180deg, #fbbf24 0%, #d97706 100%)', // Warm Amber
+  'linear-gradient(180deg, #34d399 0%, #0d9488 100%)',
+  'linear-gradient(180deg, #60a5fa 0%, #2563eb 100%)',
+  'linear-gradient(180deg, #fb923c 0%, #ea580c 100%)',
+  'linear-gradient(180deg, #f472b6 0%, #db2777 100%)',
+  'linear-gradient(180deg, #a78bfa 0%, #6366f1 100%)',
+  'linear-gradient(180deg, #38bdf8 0%, #0284c7 100%)',
+  'linear-gradient(180deg, #fbbf24 0%, #d97706 100%)',
 ];
 
-const PALETTE = ['#0f766e', '#2563eb', '#ea580c', '#db2777', '#6366f1', '#0284c7', '#d97706'];
-
-// SF-Symbols-inspired clean vector icons for expenses & groups
 const CATEGORY_META = {
   food: {
     label: '餐饮',
@@ -99,7 +95,6 @@ function hashIndex(str, mod) {
 function getMonogram(name) {
   const clean = String(name || '?').trim();
   if (!clean) return '?';
-  // For ASCII names (e.g. "Mia", "Alex Chen"), take initials; for CJK names, take last or first char
   if (/^[A-Za-z]/.test(clean)) {
     const parts = clean.split(/\s+/).filter(Boolean);
     return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
@@ -121,9 +116,19 @@ function resolveGroupThemeKey(ledger) {
   return 'other';
 }
 
-function renderLedgerAvatarHtml(ledger) {
+function getLedgerDisplayName(ledger, currentUid) {
   if (ledger.type === 'direct') {
-    return renderAvatarHtml(ledger.name, ledger.id || ledger.name);
+    const other = (ledger.members || []).find((m) => m.id !== currentUid);
+    if (other?.name) return other.name;
+  }
+  return ledger.name;
+}
+
+function renderLedgerAvatarHtml(ledger, currentUid) {
+  if (ledger.type === 'direct') {
+    const displayName = getLedgerDisplayName(ledger, currentUid);
+    const other = (ledger.members || []).find((m) => m.id !== currentUid);
+    return renderAvatarHtml(displayName, other?.id || ledger.id);
   }
   const themeKey = resolveGroupThemeKey(ledger);
   const grad = AVATAR_GRADIENTS[hashIndex(ledger.id || ledger.name, AVATAR_GRADIENTS.length)];
@@ -135,6 +140,13 @@ let cloudAdapter = null;
 let cloudUser = null;
 let state = null;
 
+// Real-time social streams when authenticated
+let friendships = [];
+let incomingRequests = [];
+let outgoingRequests = [];
+let sentFriendInvites = [];
+let groupInvites = [];
+
 let activePage = 'friends';
 let selectedLedgerId = null;
 let activeTab = 'expenses';
@@ -142,7 +154,10 @@ let statusFilter = 'all';
 let searchQuery = '';
 let editingExpenseId = null;
 let pendingTransfer = null;
-let pendingInviteCode = new URLSearchParams(window.location.search).get('join') || '';
+
+const urlParams = new URLSearchParams(window.location.search);
+let pendingGroupJoinCode = urlParams.get('join') || '';
+let pendingFriendInviteCode = urlParams.get('friend') || '';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -172,6 +187,10 @@ function getCurrentUserIdForLedger(ledger) {
   if (cloudUser && ledger.members.some((m) => m.id === cloudUser.uid)) return cloudUser.uid;
   if (ledger.members.some((m) => m.id === state.activeUserId)) return state.activeUserId;
   return ledger.members[0]?.id || 'u_me';
+}
+
+function baseAppUrl() {
+  return `${window.location.origin}${window.location.pathname}`;
 }
 
 async function persistLedger(ledger) {
@@ -214,10 +233,14 @@ function renderAuthControls() {
   const badge = $('#cloud-status-badge');
   const authBtn = $('#google-auth-btn');
   const joinBtn = $('#join-code-btn');
+  const banner = $('#pending-invite-banner');
+
+  const hasPendingLink = Boolean(pendingGroupJoinCode || pendingFriendInviteCode);
+  banner.classList.toggle('hidden', Boolean(cloudUser) || !hasPendingLink);
 
   if (cloudUser) {
     const label = cloudUser.displayName || cloudUser.email || '已登录';
-    badge.textContent = `云端实时同步 · ${label}`;
+    badge.textContent = `已登录 · ${label}`;
     authBtn.textContent = '退出';
     authBtn.className = 'btn btn-secondary btn-sm';
     joinBtn.style.display = 'inline-flex';
@@ -229,8 +252,191 @@ function renderAuthControls() {
   }
 }
 
+function renderFriendRequestsUI() {
+  const inBox = $('#incoming-requests-box');
+  const outBox = $('#outgoing-requests-box');
+
+  if (!cloudUser || incomingRequests.length === 0) {
+    inBox.classList.add('hidden');
+    inBox.innerHTML = '';
+  } else {
+    inBox.classList.remove('hidden');
+    inBox.innerHTML = `
+      <div class="group-section-title" style="margin:0;color:var(--primary)">新的好友申请 · ${incomingRequests.length}</div>
+      ${incomingRequests
+        .map(
+          (req) => `
+          <div class="request-row">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              ${renderAvatarHtml(req.fromName, req.fromUid, 'ios-avatar-sm')}
+              <div style="min-width:0">
+                <div style="font-weight:600;font-size:14px">${esc(req.fromName)}</div>
+                <div class="text-muted" style="font-size:12px">${esc(req.fromEmail)}</div>
+              </div>
+            </div>
+            <div class="request-actions">
+              <button class="btn btn-primary btn-sm btn-pill" data-accept-req="${esc(req.id)}">同意</button>
+              <button class="btn btn-secondary btn-sm btn-pill" data-decline-req="${esc(req.id)}">拒绝</button>
+            </div>
+          </div>
+        `
+        )
+        .join('')}
+    `;
+
+    inBox.querySelectorAll('[data-accept-req]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const req = incomingRequests.find((r) => r.id === btn.dataset.acceptReq);
+        if (!req) return;
+        btn.disabled = true;
+        try {
+          const ledgerId = await cloudAdapter.acceptFriendRequest(req, cloudUser);
+          showToast(`已和 ${req.fromName} 成为好友`);
+          selectedLedgerId = ledgerId;
+        } catch (err) {
+          showToast(`同意失败：${err.message}`);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    inBox.querySelectorAll('[data-decline-req]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await cloudAdapter.declineFriendRequest(btn.dataset.declineReq);
+          showToast('已拒绝好友申请');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  const hasOutgoing = cloudUser && (outgoingRequests.length > 0 || sentFriendInvites.length > 0);
+  if (!hasOutgoing) {
+    outBox.classList.add('hidden');
+    outBox.innerHTML = '';
+  } else {
+    outBox.classList.remove('hidden');
+    const outReqHtml = outgoingRequests
+      .map(
+        (req) => `
+        <div class="request-row">
+          <div>
+            <div style="font-weight:600;font-size:13px">等待 ${esc(req.toName)} 同意好友申请</div>
+            <div class="text-muted" style="font-size:12px">${esc(req.createdAt.slice(0, 10))}</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-cancel-req="${esc(req.id)}">撤回</button>
+        </div>
+      `
+      )
+      .join('');
+
+    const invHtml = sentFriendInvites
+      .map(
+        (inv) => `
+        <div class="request-row">
+          <div>
+            <div style="font-weight:600;font-size:13px">待领取好友邀请 · ${esc(inv.code)}</div>
+            <div class="text-muted" style="font-size:12px">发给未注册朋友，登录后自动绑定</div>
+          </div>
+          <div class="request-actions">
+            <button class="btn btn-secondary btn-sm" data-copy-finv="${esc(inv.code)}">复制链接</button>
+            <button class="btn btn-danger btn-sm" data-revoke-finv="${esc(inv.code)}">撤销</button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    outBox.innerHTML = `
+      <div class="group-section-title" style="margin:0">待确认的好友邀请</div>
+      ${outReqHtml}
+      ${invHtml}
+    `;
+
+    outBox.querySelectorAll('[data-cancel-req]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await cloudAdapter.cancelFriendRequest(btn.dataset.cancelReq);
+        showToast('已撤回申请');
+      });
+    });
+
+    outBox.querySelectorAll('[data-copy-finv]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.copyFinv;
+        const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
+        navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${url}`).then(
+          () => showToast('已复制好友邀请链接'),
+          () => showToast(`邀请码：${code}`)
+        );
+      });
+    });
+
+    outBox.querySelectorAll('[data-revoke-finv]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await cloudAdapter.revokeFriendInvite(btn.dataset.revokeFinv);
+        showToast('已撤销邀请链接');
+      });
+    });
+  }
+}
+
+function renderGroupInvitesUI() {
+  const box = $('#group-invites-box');
+  if (!cloudUser || groupInvites.length === 0) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="group-section-title" style="margin:0;color:var(--primary)">群组邀请 · ${groupInvites.length}</div>
+    ${groupInvites
+      .map(
+        (inv) => `
+        <div class="request-row">
+          <div>
+            <div style="font-weight:600;font-size:14px">${esc(inv.ledgerName)}</div>
+            <div class="text-muted" style="font-size:12px">${esc(inv.fromName)} 邀请你加入</div>
+          </div>
+          <div class="request-actions">
+            <button class="btn btn-primary btn-sm btn-pill" data-accept-ginv="${esc(inv.id)}">加入群组</button>
+            <button class="btn btn-secondary btn-sm btn-pill" data-decline-ginv="${esc(inv.id)}">忽略</button>
+          </div>
+        </div>
+      `
+      )
+      .join('')}
+  `;
+
+  box.querySelectorAll('[data-accept-ginv]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const inv = groupInvites.find((g) => g.id === btn.dataset.acceptGinv);
+      if (!inv) return;
+      btn.disabled = true;
+      try {
+        const ledgerId = await cloudAdapter.acceptGroupInvite(inv, cloudUser);
+        showToast(`已加入「${inv.ledgerName}」`);
+        selectedLedgerId = ledgerId;
+      } catch (err) {
+        showToast(`加入失败：${err.message}`);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  box.querySelectorAll('[data-decline-ginv]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await cloudAdapter.declineGroupInvite(btn.dataset.declineGinv);
+      showToast('已忽略群组邀请');
+    });
+  });
+}
+
 function renderLedgerRowCard(ledger) {
   const uid = getCurrentUserIdForLedger(ledger);
+  const displayName = getLedgerDisplayName(ledger, uid);
   const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
   const bal = balances[uid] || 0;
   const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
@@ -267,9 +473,9 @@ function renderLedgerRowCard(ledger) {
   return `
     <button class="ledger-row-card" data-open-ledger="${esc(ledger.id)}">
       <div class="ledger-row-left">
-        ${renderLedgerAvatarHtml(ledger)}
+        ${renderLedgerAvatarHtml(ledger, uid)}
         <div class="ledger-row-info">
-          <div class="ledger-row-name">${esc(ledger.name)}</div>
+          <div class="ledger-row-name">${esc(displayName)}</div>
           <div class="ledger-row-meta">${esc(metaParts.join(' · '))}</div>
         </div>
       </div>
@@ -288,6 +494,11 @@ function renderListPages() {
 
   $('#nav-friends-count').textContent = directs.length;
   $('#nav-groups-count').textContent = groups.length;
+  $('#nav-friends-dot').classList.toggle('hidden', incomingRequests.length === 0);
+  $('#nav-groups-dot').classList.toggle('hidden', groupInvites.length === 0);
+
+  renderFriendRequestsUI();
+  renderGroupInvitesUI();
 
   const fSummary = computeOverallSummary(directs, uid)[0] || {
     currency: 'USD', owedToYouCents: 0, youOweCents: 0, netCents: 0,
@@ -315,8 +526,8 @@ function renderListPages() {
           <div class="empty-icon-ring">
             <svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
           </div>
-          <div style="font-weight:700">还没有 1 对 1 好友</div>
-          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「添加好友」建立专属 1 对 1 账本，或使用邀请码加入。</p>
+          <div style="font-weight:700">还没有已添加的好友</div>
+          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「添加好友」，输入朋友的 Google 邮箱即可发送好友申请或生成邀请链接。</p>
         </div>
       `;
 
@@ -327,7 +538,7 @@ function renderListPages() {
         <div class="empty-state-card">
           <div class="empty-icon-ring">${GROUP_THEME_SVGS.other}</div>
           <div style="font-weight:700">还没有记账群组</div>
-          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「新建群组」和朋友一起旅行或合租记账。</p>
+          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「新建群组」，从已添加的好友里勾选成员一起记账。</p>
         </div>
       `;
 
@@ -338,16 +549,20 @@ function renderListPages() {
 
 function renderHero(ledger, balances, transfers) {
   const uid = getCurrentUserIdForLedger(ledger);
+  const displayName = getLedgerDisplayName(ledger, uid);
   const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
   const myBal = balances[uid] || 0;
 
   $('#back-to-list-label').textContent = ledger.type === 'direct' ? '好友' : '群组';
-  $('#hero-avatar').innerHTML = renderLedgerAvatarHtml(ledger);
-  $('#hero-group-title').textContent = ledger.name;
+  $('#hero-avatar').innerHTML = renderLedgerAvatarHtml(ledger, uid);
+  $('#hero-group-title').textContent = displayName;
   $('#hero-subtitle').textContent =
     ledger.type === 'direct'
       ? `1 对 1 专属账本 · ${ledger.currency}`
       : `多人小组 · ${ledger.members.length} 人 · ${ledger.currency}`;
+
+  // Invite link button applies to group ledgers
+  $('#copy-invite-btn').style.display = ledger.type === 'group' ? 'inline-flex' : 'none';
 
   $('#stat-unsettled-count').textContent = `${unsettled.length} 笔`;
   $('#stat-settled-count').textContent = `${settled.length} 笔`;
@@ -366,22 +581,29 @@ function renderHero(ledger, balances, transfers) {
     settleAllBtn.style.display = 'none';
   }
 
-  $('#perspective-pills').innerHTML = ledger.members
-    .map(
-      (m) => `
-      <button class="pill-btn ${m.id === uid ? 'active' : ''}" data-user-id="${esc(m.id)}">
-        ${esc(m.name)}
-      </button>`
-    )
-    .join('');
+  // Only show perspective switcher in local demo mode
+  const pWrap = $('#perspective-bar-wrap');
+  if (cloudUser) {
+    pWrap.classList.add('hidden');
+  } else {
+    pWrap.classList.remove('hidden');
+    $('#perspective-pills').innerHTML = ledger.members
+      .map(
+        (m) => `
+        <button class="pill-btn ${m.id === uid ? 'active' : ''}" data-user-id="${esc(m.id)}">
+          ${esc(m.name)}
+        </button>`
+      )
+      .join('');
 
-  $('#perspective-pills').querySelectorAll('[data-user-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeUserId = btn.dataset.userId;
-      if (!cloudUser) localStore.saveState(state);
-      render();
+    $('#perspective-pills').querySelectorAll('[data-user-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeUserId = btn.dataset.userId;
+        localStore.saveState(state);
+        render();
+      });
     });
-  });
+  }
 }
 
 function renderExpenseCard(ledger, exp, memberMap, uid) {
@@ -603,12 +825,13 @@ function renderBalancesTab(ledger, balances, transfers) {
     ${transfersHtml}
     <h3 style="margin:18px 0 8px;font-size:15px">成员净余额</h3>
     <div>${membersHtml}</div>
-    <h3 style="margin:18px 0 8px;font-size:15px">已完成的还款记录 (${activeSettlements.length})</h3>
+    <h3 style="margin:18px 0 8px;font-size:15px">已完成的还款记录 · ${activeSettlements.length}</h3>
     <div>${settlementsHtml}</div>
   `;
 
   $('#copy-settlement-btn').addEventListener('click', () => {
-    const lines = [`【${ledger.name}】Splitmeow 结算清单`];
+    const uid = getCurrentUserIdForLedger(ledger);
+    const lines = [`【${getLedgerDisplayName(ledger, uid)}】Splitmeow 结算清单`];
     if (transfers.length === 0) lines.push('全部已结清！');
     else transfers.forEach((t) => lines.push(`• ${memberMap[t.from]?.name} → ${memberMap[t.to]?.name}：${formatCents(t.amountCents, ledger.currency)}`));
     navigator.clipboard?.writeText(lines.join('\n')).then(
@@ -634,7 +857,7 @@ function renderActivityTab(ledger) {
             .map(
               (e) => `
               <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0">
-                <span style="font-size:13px">${esc(e.title)} (${formatCents(e.amountCents, ledger.currency)})</span>
+                <span style="font-size:13px">${esc(e.title)} · ${formatCents(e.amountCents, ledger.currency)}</span>
                 <button class="btn btn-secondary btn-sm" data-restore-exp="${esc(e.id)}">恢复</button>
               </div>
             `
@@ -716,6 +939,52 @@ function openSettleModal(transfer) {
   $('#settle-modal').classList.remove('hidden');
 }
 
+function openFriendModal() {
+  $('#friend-unregistered-box').classList.add('hidden');
+  $('#friend-form').reset();
+  if (cloudUser) {
+    $('#friend-auth-gate').classList.add('hidden');
+    $('#friend-form').classList.remove('hidden');
+  } else {
+    $('#friend-auth-gate').classList.remove('hidden');
+    $('#friend-form').classList.add('hidden');
+  }
+  $('#friend-modal').classList.remove('hidden');
+}
+
+function openGroupModal() {
+  $('#group-form').reset();
+  if (!cloudUser) {
+    $('#group-auth-gate').classList.remove('hidden');
+    $('#group-form').classList.add('hidden');
+  } else {
+    $('#group-auth-gate').classList.add('hidden');
+    $('#group-form').classList.remove('hidden');
+    const picker = $('#group-friends-picker');
+    if (friendships.length === 0) {
+      picker.innerHTML = '<p class="text-muted" style="margin:0;font-size:12px">还没有已添加的好友，建好群后也可以直接复制群邀请链接发给朋友。</p>';
+    } else {
+      picker.innerHTML = friendships
+        .map((fs) => {
+          const other = (fs.members || []).find((m) => m.id !== cloudUser.uid);
+          if (!other) return '';
+          return `
+            <label class="split-item" style="cursor:pointer">
+              <span style="display:flex;align-items:center;gap:8px">
+                <input type="checkbox" data-invite-friend-uid="${esc(other.id)}" data-friendship-id="${esc(fs.id)}" />
+                ${renderAvatarHtml(other.name, other.id, 'ios-avatar-sm')}
+                <span>${esc(other.name)}</span>
+              </span>
+              <span class="text-muted" style="font-size:12px">发送群邀请</span>
+            </label>
+          `;
+        })
+        .join('');
+    }
+  }
+  $('#group-modal').classList.remove('hidden');
+}
+
 function openExpenseModal(expenseId = null) {
   const ledger = getSelectedLedger();
   if (!ledger) return;
@@ -726,7 +995,7 @@ function openExpenseModal(expenseId = null) {
   $('#exp-modal-title').textContent = existing
     ? '编辑账单'
     : ledger.type === 'direct'
-    ? `与 ${ledger.name} 记一笔`
+    ? `与 ${getLedgerDisplayName(ledger, uid)} 记一笔`
     : `在「${ledger.name}」记一笔`;
   $('#exp-title').value = existing ? existing.title : '';
   $('#exp-amount').value = existing ? (existing.amountCents / 100).toFixed(2) : '';
@@ -850,7 +1119,7 @@ function handleSaveExpense(ev) {
       Object.assign(exp, { title, amountCents, paidBy, date, category, notes, splitMode: mode, splits, shares: sharesMap });
       ledger.activity.unshift({
         id: `act_${Date.now()}`,
-        summary: `${actorName} 更新了「${title}」(${formatCents(amountCents, ledger.currency)})`,
+        summary: `${actorName} 更新了「${title}」· ${formatCents(amountCents, ledger.currency)}`,
         timestamp: new Date().toISOString().slice(0, 10),
       });
     }
@@ -873,7 +1142,7 @@ function handleSaveExpense(ev) {
     });
     ledger.activity.unshift({
       id: `act_${Date.now()}`,
-      summary: `${actorName} 添加了「${title}」(${formatCents(amountCents, ledger.currency)})`,
+      summary: `${actorName} 添加了「${title}」· ${formatCents(amountCents, ledger.currency)}`,
       timestamp: new Date().toISOString().slice(0, 10),
     });
   }
@@ -891,24 +1160,50 @@ function softDeleteExpense(id) {
   exp.deletedAt = new Date().toISOString();
   ledger.activity.unshift({
     id: `act_${Date.now()}`,
-    summary: `删除了「${exp.title}」(${formatCents(exp.amountCents, ledger.currency)})`,
+    summary: `删除了「${exp.title}」· ${formatCents(exp.amountCents, ledger.currency)}`,
     timestamp: new Date().toISOString().slice(0, 10),
   });
   showToast('已移入动态日志');
   persistLedger(ledger);
 }
 
-async function tryHandlePendingInvite(user) {
-  if (!pendingInviteCode || !cloudAdapter || !user) return;
-  const code = pendingInviteCode;
-  pendingInviteCode = '';
+async function handleSignInClick() {
+  if (!cloudAdapter) return showToast('云端尚未就绪，请刷新重试');
   try {
-    const joinedId = await cloudAdapter.joinByInviteCode(code, user);
-    selectedLedgerId = joinedId;
-    window.history.replaceState({}, '', window.location.pathname);
-    showToast('已通过邀请链接加入账本！');
+    await cloudAdapter.signInWithGoogle();
+    showToast('Google 登录成功');
   } catch (err) {
-    showToast(`加入账本失败：${err.message}`);
+    showToast(`登录失败：${err.message}`);
+  }
+}
+
+async function tryHandlePendingLinks(user) {
+  if (!cloudAdapter || !user) return;
+  if (pendingFriendInviteCode) {
+    const code = pendingFriendInviteCode;
+    pendingFriendInviteCode = '';
+    try {
+      const ledgerId = await cloudAdapter.claimFriendInvite(code, user);
+      selectedLedgerId = ledgerId;
+      activePage = 'friends';
+      window.history.replaceState({}, '', window.location.pathname);
+      showToast('已通过邀请链接成为好友');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+  if (pendingGroupJoinCode) {
+    const code = pendingGroupJoinCode;
+    pendingGroupJoinCode = '';
+    try {
+      const ledgerId = await cloudAdapter.joinGroupByInviteCode(code, user);
+      selectedLedgerId = ledgerId;
+      activePage = 'groups';
+      window.history.replaceState({}, '', window.location.pathname);
+      showToast('已通过邀请链接加入群组');
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 }
 
@@ -922,19 +1217,48 @@ async function initCloud() {
       cloudUser = user;
       if (user) {
         state.activeUserId = user.uid;
-        await tryHandlePendingInvite(user);
-        cloudAdapter.subscribeLedgers(
-          user.uid,
-          (remoteLedgers) => {
+        try {
+          await cloudAdapter.ensureUserProfile(user);
+        } catch (err) {
+          showToast(`档案同步失败：${err.message}`);
+        }
+        await tryHandlePendingLinks(user);
+        cloudAdapter.subscribeUserData(user.uid, {
+          onLedgers: (remoteLedgers) => {
             state.ledgers = remoteLedgers;
             if (selectedLedgerId && !state.ledgers.some((l) => l.id === selectedLedgerId)) {
               selectedLedgerId = null;
             }
             render();
           },
-          (err) => showToast(`云端读取受限：${err.message}`)
-        );
+          onFriendships: (rows) => {
+            friendships = rows;
+            render();
+          },
+          onIncomingRequests: (rows) => {
+            incomingRequests = rows;
+            render();
+          },
+          onOutgoingRequests: (rows) => {
+            outgoingRequests = rows;
+            render();
+          },
+          onSentFriendInvites: (rows) => {
+            sentFriendInvites = rows;
+            render();
+          },
+          onGroupInvites: (rows) => {
+            groupInvites = rows;
+            render();
+          },
+          onError: (err) => showToast(`云端同步受限：${err.message}`),
+        });
       } else {
+        friendships = [];
+        incomingRequests = [];
+        outgoingRequests = [];
+        sentFriendInvites = [];
+        groupInvites = [];
         state = await localStore.loadState();
         selectedLedgerId = null;
         render();
@@ -963,17 +1287,22 @@ async function init() {
 
   $('#google-auth-btn').addEventListener('click', async () => {
     if (!cloudAdapter) return showToast('云端尚未就绪，请刷新重试');
-    try {
-      if (cloudUser) {
-        await cloudAdapter.signOut();
-        showToast('已退出登录，切回本地演示模式');
-      } else {
-        await cloudAdapter.signInWithGoogle();
-        showToast('Google 登录成功，已开启实时同步！');
-      }
-    } catch (err) {
-      showToast(`登录失败：${err.message}`);
+    if (cloudUser) {
+      await cloudAdapter.signOut();
+      showToast('已退出登录');
+    } else {
+      await handleSignInClick();
     }
+  });
+
+  $('#banner-login-btn').addEventListener('click', handleSignInClick);
+  $('#friend-gate-login-btn').addEventListener('click', async () => {
+    await handleSignInClick();
+    $('#friend-modal').classList.add('hidden');
+  });
+  $('#group-gate-login-btn').addEventListener('click', async () => {
+    await handleSignInClick();
+    $('#group-modal').classList.add('hidden');
   });
 
   $('#join-code-btn').addEventListener('click', () => $('#join-modal').classList.remove('hidden'));
@@ -981,13 +1310,21 @@ async function init() {
   $('#join-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!cloudAdapter || !cloudUser) return showToast('请先用 Google 登录');
-    const code = $('#join-code-input').value.trim();
+    const code = $('#join-code-input').value.trim().toUpperCase();
     try {
-      const ledgerId = await cloudAdapter.joinByInviteCode(code, cloudUser);
+      let ledgerId;
+      if (code.startsWith('FR-')) {
+        ledgerId = await cloudAdapter.claimFriendInvite(code, cloudUser);
+        activePage = 'friends';
+        showToast('已添加为好友');
+      } else {
+        ledgerId = await cloudAdapter.joinGroupByInviteCode(code, cloudUser);
+        activePage = 'groups';
+        showToast('已加入群组');
+      }
       selectedLedgerId = ledgerId;
       $('#join-modal').classList.add('hidden');
       $('#join-form').reset();
-      showToast('已成功加入朋友账本！');
     } catch (err) {
       showToast(err.message);
     }
@@ -996,11 +1333,10 @@ async function init() {
   $('#copy-invite-btn').addEventListener('click', () => {
     const ledger = getSelectedLedger();
     if (!ledger) return;
-    const baseUrl = `${window.location.origin}${window.location.pathname}`;
-    const url = `${baseUrl}?join=${encodeURIComponent(ledger.inviteCode)}`;
-    const text = `来 Splitmeow 一起记账吧，账本：${ledger.name}\n打开链接并用 Google 登录加入：${url}\n邀请码：${ledger.inviteCode}`;
+    const url = `${baseAppUrl()}?join=${encodeURIComponent(ledger.inviteCode)}`;
+    const text = `来 Splitmeow 一起记账吧，群组：${ledger.name}\n打开链接并用 Google 登录加入：${url}\n邀请码：${ledger.inviteCode}`;
     navigator.clipboard?.writeText(text).then(
-      () => showToast('已复制邀请链接'),
+      () => showToast('已复制群组邀请链接'),
       () => showToast(`邀请码：${ledger.inviteCode}`)
     );
   });
@@ -1036,55 +1372,58 @@ async function init() {
   });
   $('#close-settle-modal').addEventListener('click', () => $('#settle-modal').classList.add('hidden'));
 
-  $('#new-friend-btn').addEventListener('click', () => $('#friend-modal').classList.remove('hidden'));
+  // Real-account Add Friend flow
+  $('#new-friend-btn').addEventListener('click', openFriendModal);
   $('#close-friend-modal').addEventListener('click', () => $('#friend-modal').classList.add('hidden'));
-  $('#friend-form').addEventListener('submit', (ev) => {
+  $('#friend-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const name = $('#new-friend-name').value.trim();
+    if (!cloudAdapter || !cloudUser) return openFriendModal();
+    const email = $('#new-friend-email').value.trim();
     const currency = $('#new-friend-currency').value;
-    if (!name) return showToast('请输入朋友昵称');
-    const myId = cloudUser ? cloudUser.uid : 'u_me';
-    const myName = cloudUser?.displayName || '我';
-    const newLedger = {
-      id: generateSecureId('dir'),
-      type: 'direct',
-      name,
-      icon: 'direct',
-      currency,
-      inviteCode: generateInviteCode('DM'),
-      createdBy: myId,
-      createdAt: new Date().toISOString(),
-      memberUids: [myId],
-      joinProofs: {},
-      members: [
-        { id: myId, name: myName, color: '#0f766e' },
-        { id: `u_${Date.now()}`, name, color: PALETTE[state.ledgers.length % PALETTE.length] },
-      ],
-      expenses: [],
-      settlements: [],
-      activity: [{ id: `act_${Date.now()}`, summary: `建立了与「${name}」的 1 对 1 账本`, timestamp: new Date().toISOString().slice(0, 10) }],
-    };
-    state.ledgers.unshift(newLedger);
-    selectedLedgerId = newLedger.id;
-    activePage = 'friends';
-    $('#friend-modal').classList.add('hidden');
-    $('#friend-form').reset();
-    showToast(`已添加好友 ${name}`);
-    persistLedger(newLedger);
+    $('#friend-unregistered-box').classList.add('hidden');
+
+    try {
+      const lookup = await cloudAdapter.lookupUserByEmail(email);
+      if (!lookup.found) {
+        $('#friend-unregistered-box').classList.remove('hidden');
+        return;
+      }
+      await cloudAdapter.sendFriendRequest(cloudUser, lookup, currency);
+      $('#friend-modal').classList.add('hidden');
+      $('#friend-form').reset();
+      showToast(`已向 ${lookup.displayName} 发送好友申请`);
+    } catch (err) {
+      showToast(err.message);
+    }
   });
 
-  $('#new-group-btn').addEventListener('click', () => $('#group-modal').classList.remove('hidden'));
+  $('#create-friend-invite-btn').addEventListener('click', async () => {
+    if (!cloudAdapter || !cloudUser) return;
+    const currency = $('#new-friend-currency').value;
+    try {
+      const code = await cloudAdapter.createFriendInviteLink(cloudUser, currency);
+      const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
+      await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${url}`).catch(() => {});
+      $('#friend-modal').classList.add('hidden');
+      showToast('已生成并复制好友邀请链接');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Real-account New Group flow
+  $('#new-group-btn').addEventListener('click', openGroupModal);
   $('#close-group-modal').addEventListener('click', () => $('#group-modal').classList.add('hidden'));
-  $('#group-form').addEventListener('submit', (ev) => {
+  $('#group-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (!cloudAdapter || !cloudUser) return openGroupModal();
     const name = $('#new-group-name').value.trim();
     const icon = $('#new-group-icon').value.trim() || 'trip';
     const currency = $('#new-group-currency').value;
-    const rawMembers = $('#new-group-members').value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
     if (!name) return showToast('请输入群组名称');
-    const myId = cloudUser ? cloudUser.uid : 'u_me';
-    const myName = cloudUser?.displayName || '我';
-    const uniqueNames = [...new Set([myName, ...rawMembers])];
+
+    const myId = cloudUser.uid;
+    const myName = cloudUser.displayName || cloudUser.email?.split('@')[0] || '我';
     const newLedger = {
       id: generateSecureId('grp'),
       type: 'group',
@@ -1096,22 +1435,30 @@ async function init() {
       createdAt: new Date().toISOString(),
       memberUids: [myId],
       joinProofs: {},
-      members: uniqueNames.map((n, idx) => ({
-        id: idx === 0 ? myId : `u_${Date.now()}_${idx}`,
-        name: n,
-        color: PALETTE[idx % PALETTE.length],
-      })),
+      members: [{ id: myId, name: myName, color: '#0f766e' }],
       expenses: [],
       settlements: [],
-      activity: [{ id: `act_${Date.now()}`, summary: `创建了群组「${name}」`, timestamp: new Date().toISOString().slice(0, 10) }],
+      activity: [{ id: `act_${Date.now()}`, summary: `${myName} 创建了群组「${name}」`, timestamp: new Date().toISOString().slice(0, 10) }],
     };
-    state.ledgers.unshift(newLedger);
-    selectedLedgerId = newLedger.id;
-    activePage = 'groups';
-    $('#group-modal').classList.add('hidden');
-    $('#group-form').reset();
-    showToast('新群组已创建');
-    persistLedger(newLedger);
+
+    const checkedFriends = [...document.querySelectorAll('[data-invite-friend-uid]:checked')].map((el) => ({
+      uid: el.dataset.inviteFriendUid,
+      friendshipId: el.dataset.friendshipId,
+    }));
+
+    try {
+      await cloudAdapter.saveLedger(newLedger, myId);
+      for (const f of checkedFriends) {
+        await cloudAdapter.sendGroupInvite(newLedger, f.uid, f.friendshipId, cloudUser);
+      }
+      selectedLedgerId = newLedger.id;
+      activePage = 'groups';
+      $('#group-modal').classList.add('hidden');
+      $('#group-form').reset();
+      showToast(checkedFriends.length > 0 ? `群组已创建，已向 ${checkedFriends.length} 位好友发出邀请` : '新群组已创建');
+    } catch (err) {
+      showToast(`创建失败：${err.message}`);
+    }
   });
 
   $('#export-csv-btn').addEventListener('click', () => {
@@ -1122,7 +1469,7 @@ async function init() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${ledger.name}_账单.csv`;
+    a.download = `${getLedgerDisplayName(ledger, getCurrentUserIdForLedger(ledger))}_账单.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('CSV 已导出');
@@ -1139,7 +1486,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=7')
+      .register('./sw.js?v=8')
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
