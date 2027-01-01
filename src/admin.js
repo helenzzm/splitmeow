@@ -202,8 +202,8 @@ async function handleSignIn(options = {}) {
 }
 
 async function init() {
-  if (window.location.hostname === 'helenzzm.github.io') {
-    window.location.replace('https://splitmeow.web.app/admin.html');
+  if (window.location.hostname === 'helenzzm.github.io' || window.location.hostname === 'splitmeow.web.app') {
+    window.location.replace('https://splitmeow.firebaseapp.com/admin.html');
     return;
   }
 

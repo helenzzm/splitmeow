@@ -50,10 +50,6 @@ export function buildPairId(uidA, uidB) {
 }
 
 export function resolveAuthDomain() {
-  const host = globalThis.location?.hostname || '';
-  if (host === 'splitmeow.web.app' || host === 'splitmeow.firebaseapp.com') {
-    return host;
-  }
   return 'splitmeow.firebaseapp.com';
 }
 

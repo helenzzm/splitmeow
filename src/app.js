@@ -1273,6 +1273,13 @@ async function initCloud() {
 }
 
 async function init() {
+  if (window.location.hostname === 'splitmeow.web.app') {
+    window.location.replace(
+      `https://splitmeow.firebaseapp.com${window.location.pathname}${window.location.search}${window.location.hash}`
+    );
+    return;
+  }
+
   state = await localStore.loadState();
 
   document.querySelectorAll('[data-page]').forEach((btn) => {
@@ -1525,7 +1532,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=11')
+      .register('./sw.js?v=12')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
