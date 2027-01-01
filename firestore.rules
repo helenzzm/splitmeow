@@ -17,6 +17,31 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
+    function isAdmin() {
+      return hasVerifiedEmail() && myEmail() == 'zhaominzzm@gmail.com';
+    }
+
+    function utcDateString(ts) {
+      let y = string(ts.year());
+      let m = ts.month() < 10 ? '0' + string(ts.month()) : string(ts.month());
+      let d = ts.day() < 10 ? '0' + string(ts.day()) : string(ts.day());
+      return y + '-' + m + '-' + d;
+    }
+
+    function isCurrentAnalyticsDate(dateId) {
+      return dateId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (
+          dateId == utcDateString(request.time)
+          || dateId == utcDateString(request.time - duration.value(1, 'd'))
+          || dateId == utcDateString(request.time + duration.value(1, 'd'))
+        );
+    }
+
+    function isNewUserCountedAtomically() {
+      return !exists(/databases/$(database)/documents/analyticsUserMarkers/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/analyticsUserMarkers/$(request.auth.uid));
+    }
+
     function isMember(data) {
       return isSignedIn() && request.auth.uid in data.memberUids;
     }
@@ -436,6 +461,117 @@ service cloud.firestore {
         && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
 
       allow delete: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+    }
+
+    // Per-user one-time marker preventing duplicate totalUsers increments; no listing allowed
+    match /analyticsUserMarkers/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(['counted', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['counted', 'createdAt'])
+        && request.resource.data.counted == true
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() > 0 && request.resource.data.createdAt.size() <= 64;
+
+      allow update, delete: if false;
+    }
+
+    // Aggregate anonymous summary counters; readable strictly by admin only
+    match /analytics/summary {
+      allow get: if isAdmin();
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll(['totalUsers', 'totalVisits', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['totalUsers', 'totalVisits', 'updatedAt'])
+        && request.resource.data.totalUsers is int
+        && request.resource.data.totalUsers >= 0 && request.resource.data.totalUsers <= 1
+        && (
+          request.resource.data.totalUsers == 0
+          || isNewUserCountedAtomically()
+        )
+        && request.resource.data.totalVisits is int
+        && request.resource.data.totalVisits >= 0 && request.resource.data.totalVisits <= 1
+        && (request.resource.data.totalUsers + request.resource.data.totalVisits) >= 1
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
+
+      allow update: if isSignedIn()
+        && request.resource.data.keys().hasAll(['totalUsers', 'totalVisits', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['totalUsers', 'totalVisits', 'updatedAt'])
+        && request.resource.data.totalUsers is int
+        && (
+          request.resource.data.totalUsers == resource.data.totalUsers
+          || (
+            request.resource.data.totalUsers == resource.data.totalUsers + 1
+            && isNewUserCountedAtomically()
+          )
+        )
+        && request.resource.data.totalVisits is int
+        && (
+          request.resource.data.totalVisits == resource.data.totalVisits
+          || request.resource.data.totalVisits == resource.data.totalVisits + 1
+        )
+        && (
+          request.resource.data.totalUsers > resource.data.totalUsers
+          || request.resource.data.totalVisits > resource.data.totalVisits
+        )
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
+
+      allow delete: if false;
+    }
+
+    // Daily aggregate anonymous counters; readable strictly by admin only
+    match /analyticsDaily/{dateId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isCurrentAnalyticsDate(dateId)
+        && request.resource.data.keys().hasAll(['date', 'visits', 'newUsers', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['date', 'visits', 'newUsers', 'updatedAt'])
+        && request.resource.data.date == dateId
+        && request.resource.data.visits is int
+        && request.resource.data.visits >= 0 && request.resource.data.visits <= 1
+        && request.resource.data.newUsers is int
+        && request.resource.data.newUsers >= 0 && request.resource.data.newUsers <= 1
+        && (
+          request.resource.data.newUsers == 0
+          || isNewUserCountedAtomically()
+        )
+        && (request.resource.data.visits + request.resource.data.newUsers) >= 1
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
+
+      allow update: if isSignedIn()
+        && isCurrentAnalyticsDate(dateId)
+        && request.resource.data.keys().hasAll(['date', 'visits', 'newUsers', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['date', 'visits', 'newUsers', 'updatedAt'])
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.visits is int
+        && (
+          request.resource.data.visits == resource.data.visits
+          || request.resource.data.visits == resource.data.visits + 1
+        )
+        && request.resource.data.newUsers is int
+        && (
+          request.resource.data.newUsers == resource.data.newUsers
+          || (
+            request.resource.data.newUsers == resource.data.newUsers + 1
+            && isNewUserCountedAtomically()
+          )
+        )
+        && (
+          request.resource.data.visits > resource.data.visits
+          || request.resource.data.newUsers > resource.data.newUsers
+        )
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
+
+      allow delete: if false;
     }
 
     match /{document=**} {

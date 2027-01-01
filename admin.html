@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Splitmeow · 匿名统计看板</title>
+  <meta name="theme-color" content="#f2f2f7" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./src/styles.css?v=9" />
+  <style>
+    .admin-card {
+      background: var(--surface);
+      border: 0.5px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+    .admin-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (min-width: 600px) {
+      .admin-kpi-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    .kpi-tile {
+      background: var(--surface);
+      border: 0.5px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .kpi-value {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--text);
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-value.accent {
+      color: var(--primary);
+    }
+    .admin-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .admin-section-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .admin-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .chart-wrap {
+      width: 100%;
+      overflow-x: auto;
+      padding: 6px 0 2px;
+    }
+    .stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    .stats-table th,
+    .stats-table td {
+      padding: 10px 8px;
+      text-align: left;
+      border-bottom: 0.5px solid var(--separator);
+    }
+    .stats-table th {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .stats-table td.num,
+    .stats-table th.num {
+      text-align: right;
+    }
+    .stats-table tr:last-child td {
+      border-bottom: none;
+    }
+    .privacy-badge {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .gate-box {
+      text-align: center;
+      padding: 36px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .gate-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      background: var(--surface-subtle);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .gate-icon.denied {
+      background: var(--negative-soft);
+      color: var(--negative);
+    }
+    .gate-box h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .gate-box p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-muted);
+      max-width: 360px;
+    }
+    .empty-note {
+      padding: 20px 0;
+      text-align: center;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container" style="padding-bottom: 32px;">
+    <header class="top-header">
+      <div class="brand-title">
+        <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
+        <div>
+          <h1>Splitmeow 统计</h1>
+          <p id="admin-status-sub" class="brand-sub">仅管理员可见的匿名汇总数据</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a href="./index.html" class="btn btn-secondary btn-sm" style="text-decoration:none;">返回记账</a>
+        <button id="admin-refresh-btn" class="btn btn-secondary btn-sm hidden">刷新数据</button>
+        <button id="admin-auth-btn" class="btn btn-primary btn-sm">Google 登录</button>
+      </div>
+    </header>
+
+    <!-- Gate: Sign in required -->
+    <section id="admin-login-gate" class="admin-card gate-box">
+      <div class="gate-icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+        </svg>
+      </div>
+      <h2>管理员验证</h2>
+      <p>请使用管理员 Google 账号登录，查看 Splitmeow 的匿名用户总数与访问次数统计。</p>
+      <button id="gate-login-btn" class="btn btn-primary btn-pill">使用 Google 登录</button>
+    </section>
+
+    <!-- Gate: Access denied for non-admin -->
+    <section id="admin-denied-gate" class="admin-card gate-box hidden">
+      <div class="gate-icon denied">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M6.5 6.5l11 11"/>
+        </svg>
+      </div>
+      <h2>无权访问此页面</h2>
+      <p id="denied-email-note">当前账号没有查看统计看板的权限。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+        <button id="switch-account-btn" class="btn btn-primary btn-pill">切换账号</button>
+        <a href="./index.html" class="btn btn-secondary btn-pill" style="text-decoration:none;">回到 Splitmeow</a>
+      </div>
+    </section>
+
+    <!-- Dashboard: Visible strictly to admin -->
+    <main id="admin-dashboard" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="privacy-badge">
+        <svg class="sf-icon" style="margin-top:2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l7 3v5c0 4.8-3 8.8-7 10-4-1.2-7-5.2-7-10V6l7-3z"/>
+          <path d="M9.5 12.2l1.8 1.8 3.5-3.8"/>
+        </svg>
+        <div>
+          <strong>隐私隔离已生效</strong><br />
+          数据库规则已强制隔离，本页面仅能读取匿名聚合计数，无法查询任何用户的邮箱、昵称、好友关系或具体账单记录。
+        </div>
+      </div>
+
+      <section class="admin-kpi-grid" aria-label="核心统计指标">
+        <div class="kpi-tile">
+          <span class="kpi-label">累计登录用户数</span>
+          <span id="kpi-total-users" class="kpi-value accent">0</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">累计访问次数</span>
+          <span id="kpi-total-visits" class="kpi-value">0</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">今日访问次数</span>
+          <span id="kpi-today-visits" class="kpi-value">0</span>
+        </div>
+        <div class="kpi-tile">
+          <span class="kpi-label">今日新增用户</span>
+          <span id="kpi-today-users" class="kpi-value accent">0</span>
+        </div>
+      </section>
+
+      <section class="admin-card">
+        <div class="admin-section-head">
+          <h2>近 14 天访问趋势</h2>
+          <span id="admin-updated-at" class="admin-meta">尚未加载</span>
+        </div>
+        <div id="visits-chart-wrap" class="chart-wrap"></div>
+      </section>
+
+      <section class="admin-card">
+        <div class="admin-section-head">
+          <h2>每日匿名汇总</h2>
+          <span class="admin-meta">按 UTC 日期统计</span>
+        </div>
+        <div id="daily-table-wrap"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="./src/admin.js?v=9"></script>
+</body>
+</html>

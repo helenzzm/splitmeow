@@ -571,4 +571,75 @@ export class FirebaseSparkAdapter {
     });
     return ledgerId;
   }
+
+  /**
+   * Record an anonymous aggregate visit counter and one-time new-user counter.
+   * Never stores any user name, email, or ledger data in analytics collections.
+   */
+  async recordAnalyticsVisit(user) {
+    if (!user?.uid) return;
+    const sessionKey = `splitmeow_visit_${user.uid}`;
+    if (sessionStorage.getItem(sessionKey)) return;
+
+    const nowIso = new Date().toISOString();
+    const today = nowIso.slice(0, 10);
+    const markerRef = this.fbStore.doc(this.db, 'analyticsUserMarkers', user.uid);
+    const summaryRef = this.fbStore.doc(this.db, 'analytics', 'summary');
+    const dailyRef = this.fbStore.doc(this.db, 'analyticsDaily', today);
+
+    const markerSnap = await this.fbStore.getDoc(markerRef);
+    const isNewUser = !markerSnap.exists();
+    const userDelta = isNewUser ? 1 : 0;
+
+    const batch = this.fbStore.writeBatch(this.db);
+    if (isNewUser) {
+      batch.set(markerRef, {
+        counted: true,
+        createdAt: nowIso,
+      });
+    }
+    batch.set(
+      summaryRef,
+      {
+        totalUsers: this.fbStore.increment(userDelta),
+        totalVisits: this.fbStore.increment(1),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+    batch.set(
+      dailyRef,
+      {
+        date: today,
+        visits: this.fbStore.increment(1),
+        newUsers: this.fbStore.increment(userDelta),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+    await batch.commit();
+
+    sessionStorage.setItem(sessionKey, '1');
+  }
+
+  /**
+   * Admin-only read of aggregate summary & recent daily counts.
+   * Strictly enforced server-side by firestore.rules isAdmin().
+   */
+  async fetchAdminStats(limitDays = 14) {
+    const summarySnap = await this.fbStore.getDoc(this.fbStore.doc(this.db, 'analytics', 'summary'));
+    const summary = summarySnap.exists()
+      ? summarySnap.data()
+      : { totalUsers: 0, totalVisits: 0, updatedAt: null };
+
+    const dailyQuery = this.fbStore.query(
+      this.fbStore.collection(this.db, 'analyticsDaily'),
+      this.fbStore.orderBy('date', 'desc'),
+      this.fbStore.limit(limitDays)
+    );
+    const dailySnap = await this.fbStore.getDocs(dailyQuery);
+    const daily = dailySnap.docs.map((d) => d.data()).reverse();
+
+    return { summary, daily };
+  }
 }

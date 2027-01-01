@@ -1222,6 +1222,7 @@ async function initCloud() {
         } catch (err) {
           showToast(`档案同步失败：${err.message}`);
         }
+        cloudAdapter.recordAnalyticsVisit(user).catch(() => {});
         await tryHandlePendingLinks(user);
         cloudAdapter.subscribeUserData(user.uid, {
           onLedgers: (remoteLedgers) => {
@@ -1480,15 +1481,24 @@ async function init() {
 
   if ('serviceWorker' in navigator) {
     let refreshed = false;
+    let swReg = null;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshed) return;
       refreshed = true;
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=8')
-      .then((reg) => reg.update().catch(() => {}))
+      .register('./sw.js?v=9')
+      .then((reg) => {
+        swReg = reg;
+        reg.update().catch(() => {});
+      })
       .catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        swReg?.update().catch(() => {});
+      }
+    });
   }
 
   render();
