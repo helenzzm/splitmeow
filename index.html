@@ -15,68 +15,108 @@
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand-card">
-        <div class="brand-row">
-          <div class="brand-title">
-            <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
-            <div>
-              <h1>Splitmeow</h1>
-              <p id="cloud-status-badge" class="brand-sub">未登录（本地演示模式）</p>
-            </div>
-          </div>
+  <div class="app-container">
+    <!-- Persistent Compact Top Header -->
+    <header class="top-header">
+      <div class="brand-title">
+        <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
+        <div>
+          <h1>Splitmeow</h1>
+          <p id="cloud-status-badge" class="brand-sub">未登录（本地演示模式）</p>
         </div>
-        <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap">
-          <button id="google-auth-btn" class="btn btn-primary btn-sm" style="flex:1">Google 登录同步</button>
-          <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
-          <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">iPhone 安装</button>
+      </div>
+      <div class="header-actions">
+        <button id="google-auth-btn" class="btn btn-primary btn-sm">Google 登录同步</button>
+        <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
+        <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">iPhone 安装</button>
+      </div>
+    </header>
+
+    <!-- Desktop Top Page Switcher (hidden on detail view) -->
+    <nav id="top-page-nav" class="page-switcher" aria-label="主导航">
+      <button class="page-switch-btn active" data-page="friends">
+        <span>👤 好友（1 对 1）</span>
+        <span id="nav-friends-count" class="nav-count">0</span>
+      </button>
+      <button class="page-switch-btn" data-page="groups">
+        <span>👥 群组</span>
+        <span id="nav-groups-count" class="nav-count">0</span>
+      </button>
+    </nav>
+
+    <!-- PAGE 1: 1-on-1 Friends List ONLY -->
+    <section id="view-friends" class="page-view">
+      <div class="list-summary-card">
+        <div class="list-summary-top">
+          <div>
+            <h2 class="page-heading">1 对 1 好友</h2>
+            <p class="page-subheading">点击任意好友查看未结清 / 已结清账单</p>
+          </div>
+          <button id="new-friend-btn" class="btn btn-primary">+ 添加好友</button>
+        </div>
+        <div class="summary-grid">
+          <div class="stat-box">
+            <div class="stat-label">好友总应收</div>
+            <div id="friends-owed" class="stat-value text-pos">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">好友总应付</div>
+            <div id="friends-owe" class="stat-value text-neg">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">1 对 1 净额</div>
+            <div id="friends-net" class="stat-value">$0.00</div>
+          </div>
         </div>
       </div>
 
-      <div class="panel-card">
-        <div class="section-head">
-          <span>好友（1 对 1）</span>
-          <button id="new-friend-btn" class="btn btn-secondary btn-sm">+ 好友</button>
+      <div id="direct-list" class="ledger-card-list"></div>
+    </section>
+
+    <!-- PAGE 2: Multi-person Groups List ONLY -->
+    <section id="view-groups" class="page-view hidden">
+      <div class="list-summary-card">
+        <div class="list-summary-top">
+          <div>
+            <h2 class="page-heading">多人小组</h2>
+            <p class="page-subheading">点击任意群组查看未结清 / 已结清账单与最少转账方案</p>
+          </div>
+          <button id="new-group-btn" class="btn btn-primary">+ 新建群组</button>
         </div>
-        <div id="direct-list" class="group-list"></div>
+        <div class="summary-grid">
+          <div class="stat-box">
+            <div class="stat-label">群组总应收</div>
+            <div id="groups-owed" class="stat-value text-pos">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">群组总应付</div>
+            <div id="groups-owe" class="stat-value text-neg">$0.00</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">群组净额</div>
+            <div id="groups-net" class="stat-value">$0.00</div>
+          </div>
+        </div>
       </div>
 
-      <div class="panel-card">
-        <div class="section-head">
-          <span>群组（多人）</span>
-          <button id="new-group-btn" class="btn btn-secondary btn-sm">+ 群组</button>
+      <div id="group-list" class="ledger-card-list"></div>
+    </section>
+
+    <!-- DETAIL VIEW: Transactions ONLY shown when a Friend or Group is opened -->
+    <section id="view-detail" class="page-view hidden">
+      <div class="detail-topbar">
+        <button id="back-to-list-btn" class="btn btn-secondary">← 返回列表</button>
+        <div class="detail-top-actions">
+          <button id="copy-invite-btn" class="btn btn-secondary btn-sm">复制邀请链接</button>
+          <button id="export-csv-btn" class="btn btn-secondary btn-sm">导出 CSV</button>
         </div>
-        <div id="group-list" class="group-list"></div>
       </div>
-    </aside>
 
-    <main class="main-col">
-      <!-- Overall Cross-Ledger Strip -->
-      <section class="panel-card" style="padding:14px 18px">
-        <div class="summary-grid" style="margin-top:0">
-          <div class="stat-box">
-            <div class="stat-label">全部账本总应收</div>
-            <div id="overall-owed" class="stat-value text-pos">$0.00</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">全部账本总应付</div>
-            <div id="overall-owe" class="stat-value text-neg">$0.00</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">全部账本总净额</div>
-            <div id="overall-net" class="stat-value">$0.00</div>
-          </div>
-        </div>
-      </section>
-
-      <section class="hero-card">
+      <div class="hero-card">
         <div class="hero-top">
           <h2 id="hero-group-title" class="hero-title">加载中...</h2>
           <div class="hero-actions">
-            <button id="copy-invite-btn" class="btn btn-secondary">复制邀请链接</button>
             <button id="quick-settle-all-btn" class="btn btn-secondary">一键结清</button>
-            <button id="export-csv-btn" class="btn btn-secondary">导出 CSV</button>
             <button id="add-expense-btn" class="btn btn-primary">+ 记一笔</button>
           </div>
         </div>
@@ -100,20 +140,33 @@
           <span>切换查看视角：</span>
           <div id="perspective-pills" style="display:flex;flex-wrap:wrap;gap:6px"></div>
         </div>
-      </section>
+      </div>
 
-      <section class="panel-card">
+      <div class="panel-card">
         <div class="tabs">
           <button class="tab-btn active" data-tab="expenses">账单（未结清 / 已结清）</button>
           <button class="tab-btn" data-tab="balances">结清方案与还款记录</button>
           <button class="tab-btn" data-tab="activity">动态与回收站</button>
         </div>
         <div id="tab-content" class="panel-body"></div>
-      </section>
-    </main>
+      </div>
+    </section>
   </div>
 
-  <button id="fab-add-btn" class="fab">+ 记一笔</button>
+  <!-- Native iOS-style Bottom Tab Bar (shown on Friends & Groups pages) -->
+  <nav id="bottom-tab-bar" class="bottom-tab-bar" aria-label="底部导航">
+    <button class="bottom-tab-btn active" data-page="friends">
+      <span class="bottom-tab-icon">👤</span>
+      <span>好友</span>
+    </button>
+    <button class="bottom-tab-btn" data-page="groups">
+      <span class="bottom-tab-icon">👥</span>
+      <span>群组</span>
+    </button>
+  </nav>
+
+  <!-- Floating Add Button (ONLY inside detail view on mobile) -->
+  <button id="fab-add-btn" class="fab hidden">+ 记一笔</button>
 
   <!-- Expense Modal -->
   <div id="expense-modal" class="modal-backdrop hidden">

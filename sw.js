@@ -1,4 +1,4 @@
-const CACHE_NAME = 'splitmeow-v3';
+const CACHE_NAME = 'splitmeow-v4';
 const APP_SHELL = [
   './',
   './index.html',

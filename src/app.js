@@ -36,6 +36,12 @@ const localStore = new LocalStorageAdapter();
 let cloudAdapter = null;
 let cloudUser = null;
 let state = null;
+
+// Navigation state:
+// activePage: 'friends' (Page 1: 1-on-1 only) | 'groups' (Page 2: Groups only)
+// selectedLedgerId: null => list page; non-null => detail page showing transactions ONLY for that ledger
+let activePage = 'friends';
+let selectedLedgerId = null;
 let activeTab = 'expenses';
 let statusFilter = 'all';
 let searchQuery = '';
@@ -61,9 +67,9 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
-function getActiveLedger() {
-  if (!state.ledgers.length) return null;
-  return state.ledgers.find((l) => l.id === state.activeLedgerId) || state.ledgers[0];
+function getSelectedLedger() {
+  if (!selectedLedgerId) return null;
+  return state.ledgers.find((l) => l.id === selectedLedgerId) || null;
 }
 
 function getCurrentUserIdForLedger(ledger) {
@@ -86,6 +92,29 @@ async function persistLedger(ledger) {
   render();
 }
 
+function openLedgerDetail(ledgerId) {
+  const target = state.ledgers.find((l) => l.id === ledgerId);
+  if (!target) return;
+  selectedLedgerId = ledgerId;
+  activePage = target.type === 'direct' ? 'friends' : 'groups';
+  activeTab = 'expenses';
+  statusFilter = 'all';
+  searchQuery = '';
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  render();
+}
+
+function closeLedgerDetail() {
+  selectedLedgerId = null;
+  render();
+}
+
+function switchPage(page) {
+  activePage = page;
+  selectedLedgerId = null;
+  render();
+}
+
 function renderAuthControls() {
   const badge = $('#cloud-status-badge');
   const authBtn = $('#google-auth-btn');
@@ -105,105 +134,131 @@ function renderAuthControls() {
   }
 }
 
-function renderOverallBar() {
-  const uid = cloudUser ? cloudUser.uid : state.activeUserId;
-  const summaries = computeOverallSummary(state.ledgers, uid);
-  const primary = summaries[0] || { currency: 'USD', owedToYouCents: 0, youOweCents: 0, netCents: 0 };
-  $('#overall-owed').textContent = formatCents(primary.owedToYouCents, primary.currency);
-  $('#overall-owe').textContent = formatCents(primary.youOweCents, primary.currency);
-  const netEl = $('#overall-net');
-  netEl.textContent = formatCents(primary.netCents, primary.currency, { showSign: true });
-  netEl.className = `stat-value ${primary.netCents > 0 ? 'text-pos' : primary.netCents < 0 ? 'text-neg' : ''}`;
-}
-
-function renderLedgerItem(ledger) {
+function renderLedgerRowCard(ledger) {
   const uid = getCurrentUserIdForLedger(ledger);
   const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
   const bal = balances[uid] || 0;
-  const { unsettled } = partitionExpensesByStatus(ledger.expenses);
-  const isSelected = ledger.id === state.activeLedgerId;
-  const badgeHtml =
-    bal > 0
-      ? `<span class="badge badge-pos">应收 ${formatCents(bal, ledger.currency)}</span>`
-      : bal < 0
-      ? `<span class="badge badge-neg">应付 ${formatCents(-bal, ledger.currency)}</span>`
-      : `<span class="badge badge-settled">已结清 ✓</span>`;
+  const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
+
+  const metaParts = [];
+  if (ledger.type === 'group') metaParts.push(`${ledger.members.length} 人`);
+  if (unsettled.length > 0) metaParts.push(`${unsettled.length} 笔未结清`);
+  if (settled.length > 0) metaParts.push(`${settled.length} 笔已结清`);
+  if (unsettled.length === 0 && settled.length === 0) metaParts.push('暂无账单');
+
+  let balHtml = '';
+  if (bal > 0) {
+    balHtml = `
+      <div class="ledger-row-balance">
+        <div class="ledger-row-bal-label">你应收</div>
+        <div class="ledger-row-bal-amt text-pos">${formatCents(bal, ledger.currency)}</div>
+      </div>
+    `;
+  } else if (bal < 0) {
+    balHtml = `
+      <div class="ledger-row-balance">
+        <div class="ledger-row-bal-label">你应付</div>
+        <div class="ledger-row-bal-amt text-neg">${formatCents(-bal, ledger.currency)}</div>
+      </div>
+    `;
+  } else {
+    balHtml = `
+      <div class="ledger-row-balance">
+        <span class="badge badge-settled">已结清 ✓</span>
+      </div>
+    `;
+  }
 
   return `
-    <button class="group-item ${isSelected ? 'active' : ''}" data-ledger-id="${esc(ledger.id)}">
-      <span style="font-size:18px">${esc(ledger.icon)}</span>
-      <span class="group-meta">
-        <span class="group-name">${esc(ledger.name)}</span>
-        <span class="group-count">${unsettled.length > 0 ? `${unsettled.length} 笔未结清` : '无未结清账单'}</span>
-      </span>
-      ${badgeHtml}
+    <button class="ledger-row-card" data-open-ledger="${esc(ledger.id)}">
+      <div class="ledger-row-left">
+        <div class="ledger-row-icon">${esc(ledger.icon)}</div>
+        <div class="ledger-row-info">
+          <div class="ledger-row-name">${esc(ledger.name)}</div>
+          <div class="ledger-row-meta">${esc(metaParts.join(' · '))}</div>
+        </div>
+      </div>
+      <div class="ledger-row-right">
+        ${balHtml}
+        <span class="chevron" aria-hidden="true">›</span>
+      </div>
     </button>
   `;
 }
 
-function renderSidebar() {
+function renderListPages() {
+  const uid = cloudUser ? cloudUser.uid : state.activeUserId;
   const directs = state.ledgers.filter((l) => l.type === 'direct');
   const groups = state.ledgers.filter((l) => l.type === 'group');
+
+  $('#nav-friends-count').textContent = directs.length;
+  $('#nav-groups-count').textContent = groups.length;
+
+  // Friends (1-on-1) summary
+  const fSummary = computeOverallSummary(directs, uid)[0] || {
+    currency: 'USD',
+    owedToYouCents: 0,
+    youOweCents: 0,
+    netCents: 0,
+  };
+  $('#friends-owed').textContent = formatCents(fSummary.owedToYouCents, fSummary.currency);
+  $('#friends-owe').textContent = formatCents(fSummary.youOweCents, fSummary.currency);
+  const fNetEl = $('#friends-net');
+  fNetEl.textContent = formatCents(fSummary.netCents, fSummary.currency, { showSign: true });
+  fNetEl.className = `stat-value ${fSummary.netCents > 0 ? 'text-pos' : fSummary.netCents < 0 ? 'text-neg' : ''}`;
+
+  // Groups summary
+  const gSummary = computeOverallSummary(groups, uid)[0] || {
+    currency: 'USD',
+    owedToYouCents: 0,
+    youOweCents: 0,
+    netCents: 0,
+  };
+  $('#groups-owed').textContent = formatCents(gSummary.owedToYouCents, gSummary.currency);
+  $('#groups-owe').textContent = formatCents(gSummary.youOweCents, gSummary.currency);
+  const gNetEl = $('#groups-net');
+  gNetEl.textContent = formatCents(gSummary.netCents, gSummary.currency, { showSign: true });
+  gNetEl.className = `stat-value ${gSummary.netCents > 0 ? 'text-pos' : gSummary.netCents < 0 ? 'text-neg' : ''}`;
+
+  // Page 1: ONLY 1-on-1 Friends list
   $('#direct-list').innerHTML =
-    directs.map(renderLedgerItem).join('') ||
-    '<p class="text-muted" style="padding:8px 12px;font-size:12px">点击「+ 好友」开始 1 对 1 记账</p>';
+    directs.length > 0
+      ? directs.map(renderLedgerRowCard).join('')
+      : `
+        <div class="empty-state-card">
+          <div style="font-size:28px">🐱</div>
+          <div style="font-weight:700">还没有 1 对 1 好友</div>
+          <p class="text-muted" style="margin:0;font-size:13px">点击上方「+ 添加好友」建立专属 1 对 1 账本，或使用邀请码加入朋友。</p>
+        </div>
+      `;
+
+  // Page 2: ONLY Groups list
   $('#group-list').innerHTML =
-    groups.map(renderLedgerItem).join('') ||
-    '<p class="text-muted" style="padding:8px 12px;font-size:12px">点击「+ 群组」或输入邀请码加入</p>';
+    groups.length > 0
+      ? groups.map(renderLedgerRowCard).join('')
+      : `
+        <div class="empty-state-card">
+          <div style="font-size:28px">✈️</div>
+          <div style="font-weight:700">还没有记账群组</div>
+          <p class="text-muted" style="margin:0;font-size:13px">点击上方「+ 新建群组」和朋友一起旅行、合租记账，或输入邀请码加入。</p>
+        </div>
+      `;
 
-  document.querySelectorAll('[data-ledger-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeLedgerId = btn.dataset.ledgerId;
-      statusFilter = 'all';
-      if (!cloudUser) localStore.saveState(state);
-      render();
-    });
+  document.querySelectorAll('[data-open-ledger]').forEach((btn) => {
+    btn.addEventListener('click', () => openLedgerDetail(btn.dataset.openLedger));
   });
-}
-
-function renderEmptyCloudMain() {
-  $('#hero-group-title').innerHTML = '🐱 欢迎来到 Splitmeow 云端账本';
-  $('#stat-my-label').textContent = '当前净额';
-  $('#stat-my-balance').textContent = '$0.00';
-  $('#stat-unsettled-count').textContent = '0 笔';
-  $('#stat-settled-count').textContent = '0 笔';
-  $('#quick-settle-all-btn').style.display = 'none';
-  $('#copy-invite-btn').style.display = 'none';
-  $('#export-csv-btn').style.display = 'none';
-  $('#add-expense-btn').style.display = 'none';
-  $('#perspective-pills').innerHTML = '<span class="text-muted" style="font-size:12px">登录成功！现在可以创建第一个 1 对 1 好友账本或多人小组，或点击左上角「邀请码加入」加入朋友的账本。</span>';
-  $('#tab-content').innerHTML = `
-    <div style="text-align:center;padding:32px 12px;display:grid;gap:12px;justify-items:center">
-      <div style="font-size:32px">🐱</div>
-      <div style="font-weight:700;font-size:16px">你的云端账本还是空的</div>
-      <p class="text-muted" style="max-width:380px;margin:0;font-size:13px">
-        新建 1 对 1 好友账本或群组后，点击「复制邀请链接」发给朋友，对方登录即可实时同步记账！
-      </p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
-        <button id="empty-new-friend" class="btn btn-primary">+ 新建 1 对 1 好友</button>
-        <button id="empty-new-group" class="btn btn-secondary">+ 新建多人小组</button>
-        <button id="empty-join-code" class="btn btn-secondary">用邀请码加入朋友账本</button>
-      </div>
-    </div>
-  `;
-  $('#empty-new-friend')?.addEventListener('click', () => $('#friend-modal').classList.remove('hidden'));
-  $('#empty-new-group')?.addEventListener('click', () => $('#group-modal').classList.remove('hidden'));
-  $('#empty-join-code')?.addEventListener('click', () => $('#join-modal').classList.remove('hidden'));
 }
 
 function renderHero(ledger, balances, transfers) {
   const uid = getCurrentUserIdForLedger(ledger);
   const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
   const myBal = balances[uid] || 0;
-  const typeTag = ledger.type === 'direct' ? '1 对 1 好友账本' : `多人小组 · ${ledger.members.length} 人`;
+  const typeTag = ledger.type === 'direct' ? '1 对 1 好友' : `多人小组 · ${ledger.members.length} 人`;
 
+  $('#back-to-list-btn').textContent = ledger.type === 'direct' ? '← 返回好友列表' : '← 返回群组列表';
   $('#hero-group-title').innerHTML = `<span>${esc(ledger.icon)}</span> ${esc(ledger.name)} <span class="badge badge-neutral">${typeTag}</span>`;
   $('#stat-unsettled-count').textContent = `${unsettled.length} 笔`;
   $('#stat-settled-count').textContent = `${settled.length} 笔`;
-
-  $('#copy-invite-btn').style.display = 'inline-flex';
-  $('#export-csv-btn').style.display = 'inline-flex';
-  $('#add-expense-btn').style.display = 'inline-flex';
 
   const myEl = $('#stat-my-balance');
   myEl.textContent = formatCents(myBal, ledger.currency, { showSign: true });
@@ -525,30 +580,43 @@ function renderActivityTab(ledger) {
 
 function render() {
   renderAuthControls();
-  renderOverallBar();
-  renderSidebar();
 
-  const ledger = getActiveLedger();
-  if (!ledger) {
-    renderEmptyCloudMain();
+  const selected = getSelectedLedger();
+  const isDetail = Boolean(selected);
+
+  // Show/hide top-level nav vs detail view
+  $('#top-page-nav').classList.toggle('hidden', isDetail);
+  $('#bottom-tab-bar').classList.toggle('hidden', isDetail);
+  $('#fab-add-btn').classList.toggle('hidden', !isDetail);
+
+  $('#view-friends').classList.toggle('hidden', isDetail || activePage !== 'friends');
+  $('#view-groups').classList.toggle('hidden', isDetail || activePage !== 'groups');
+  $('#view-detail').classList.toggle('hidden', !isDetail);
+
+  document.querySelectorAll('[data-page]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.page === activePage);
+  });
+
+  if (!isDetail) {
+    renderListPages();
     return;
   }
 
-  const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
+  const balances = calculateNetBalances(selected.members, selected.expenses, selected.settlements);
   const transfers = simplifyDebts(balances);
-  renderHero(ledger, balances, transfers);
+  renderHero(selected, balances, transfers);
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === activeTab);
   });
 
-  if (activeTab === 'expenses') renderExpensesTab(ledger);
-  else if (activeTab === 'balances') renderBalancesTab(ledger, balances, transfers);
-  else renderActivityTab(ledger);
+  if (activeTab === 'expenses') renderExpensesTab(selected);
+  else if (activeTab === 'balances') renderBalancesTab(selected, balances, transfers);
+  else renderActivityTab(selected);
 }
 
 function openSettleModal(transfer) {
-  const ledger = getActiveLedger();
+  const ledger = getSelectedLedger();
   if (!ledger) return;
   const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
   pendingTransfer = transfer;
@@ -558,8 +626,8 @@ function openSettleModal(transfer) {
 }
 
 function openExpenseModal(expenseId = null) {
-  const ledger = getActiveLedger();
-  if (!ledger) return showToast('请先创建一个好友或群组账本');
+  const ledger = getSelectedLedger();
+  if (!ledger) return;
   const uid = getCurrentUserIdForLedger(ledger);
   editingExpenseId = expenseId;
   const existing = expenseId ? ledger.expenses.find((e) => e.id === expenseId) : null;
@@ -634,7 +702,7 @@ function renderSplitInputs(ledger, existing = null) {
 
 function handleSaveExpense(ev) {
   ev.preventDefault();
-  const ledger = getActiveLedger();
+  const ledger = getSelectedLedger();
   if (!ledger) return;
   const uid = getCurrentUserIdForLedger(ledger);
   const title = $('#exp-title').value.trim();
@@ -725,7 +793,7 @@ function handleSaveExpense(ev) {
 }
 
 function softDeleteExpense(id) {
-  const ledger = getActiveLedger();
+  const ledger = getSelectedLedger();
   if (!ledger) return;
   const exp = ledger.expenses.find((e) => e.id === id);
   if (!exp) return;
@@ -745,7 +813,7 @@ async function tryHandlePendingInvite(user) {
   pendingInviteCode = '';
   try {
     const joinedId = await cloudAdapter.joinByInviteCode(code, user);
-    state.activeLedgerId = joinedId;
+    selectedLedgerId = joinedId;
     window.history.replaceState({}, '', window.location.pathname);
     showToast('已通过邀请链接加入账本！');
   } catch (err) {
@@ -768,8 +836,8 @@ async function initCloud() {
           user.uid,
           (remoteLedgers) => {
             state.ledgers = remoteLedgers;
-            if (!state.ledgers.some((l) => l.id === state.activeLedgerId)) {
-              state.activeLedgerId = state.ledgers[0]?.id || null;
+            if (selectedLedgerId && !state.ledgers.some((l) => l.id === selectedLedgerId)) {
+              selectedLedgerId = null;
             }
             render();
           },
@@ -777,6 +845,7 @@ async function initCloud() {
         );
       } else {
         state = await localStore.loadState();
+        selectedLedgerId = null;
         render();
       }
     });
@@ -787,6 +856,12 @@ async function initCloud() {
 
 async function init() {
   state = await localStore.loadState();
+
+  document.querySelectorAll('[data-page]').forEach((btn) => {
+    btn.addEventListener('click', () => switchPage(btn.dataset.page));
+  });
+
+  $('#back-to-list-btn').addEventListener('click', closeLedgerDetail);
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -818,7 +893,7 @@ async function init() {
     const code = $('#join-code-input').value.trim();
     try {
       const ledgerId = await cloudAdapter.joinByInviteCode(code, cloudUser);
-      state.activeLedgerId = ledgerId;
+      selectedLedgerId = ledgerId;
       $('#join-modal').classList.add('hidden');
       $('#join-form').reset();
       showToast('已成功加入朋友账本！');
@@ -828,7 +903,7 @@ async function init() {
   });
 
   $('#copy-invite-btn').addEventListener('click', () => {
-    const ledger = getActiveLedger();
+    const ledger = getSelectedLedger();
     if (!ledger) return;
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
     const url = `${baseUrl}?join=${encodeURIComponent(ledger.inviteCode)}`;
@@ -841,7 +916,7 @@ async function init() {
 
   $('#add-expense-btn').addEventListener('click', () => openExpenseModal(null));
   $('#fab-add-btn').addEventListener('click', () => openExpenseModal(null));
-  $('#exp-split-mode').addEventListener('change', () => renderSplitInputs(getActiveLedger()));
+  $('#exp-split-mode').addEventListener('change', () => renderSplitInputs(getSelectedLedger()));
   $('#expense-form').addEventListener('submit', handleSaveExpense);
   $('#close-exp-modal').addEventListener('click', () => $('#expense-modal').classList.add('hidden'));
 
@@ -850,7 +925,7 @@ async function init() {
     if (!pendingTransfer) return;
     const amountCents = toCents($('#settle-modal-amount').value);
     if (!amountCents) return showToast('请输入有效结清金额');
-    const ledger = getActiveLedger();
+    const ledger = getSelectedLedger();
     const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
     const { allSettled } = recordLedgerSettlement(ledger, {
       fromMemberId: pendingTransfer.from,
@@ -899,7 +974,8 @@ async function init() {
       activity: [{ id: `act_${Date.now()}`, summary: `建立了与「${name}」的 1 对 1 账本`, timestamp: new Date().toISOString().slice(0, 10) }],
     };
     state.ledgers.unshift(newLedger);
-    state.activeLedgerId = newLedger.id;
+    selectedLedgerId = newLedger.id;
+    activePage = 'friends';
     $('#friend-modal').classList.add('hidden');
     $('#friend-form').reset();
     showToast(`已添加好友 ${name}`);
@@ -939,7 +1015,8 @@ async function init() {
       activity: [{ id: `act_${Date.now()}`, summary: `创建了群组「${name}」`, timestamp: new Date().toISOString().slice(0, 10) }],
     };
     state.ledgers.unshift(newLedger);
-    state.activeLedgerId = newLedger.id;
+    selectedLedgerId = newLedger.id;
+    activePage = 'groups';
     $('#group-modal').classList.add('hidden');
     $('#group-form').reset();
     showToast('新群组已创建');
@@ -947,7 +1024,7 @@ async function init() {
   });
 
   $('#export-csv-btn').addEventListener('click', () => {
-    const ledger = getActiveLedger();
+    const ledger = getSelectedLedger();
     if (!ledger) return;
     const csv = exportLedgerToCsv(ledger);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
