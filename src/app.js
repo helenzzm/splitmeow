@@ -605,6 +605,116 @@ function renderHero(ledger, balances, transfers) {
       });
     });
   }
+
+  const membersStrip = $('#group-members-strip');
+  if (cloudUser && ledger.type === 'group') {
+    membersStrip.classList.remove('hidden');
+    renderGroupMemberChips(membersStrip, ledger);
+  } else {
+    membersStrip.classList.add('hidden');
+    membersStrip.innerHTML = '';
+  }
+}
+
+function getFriendRelationWith(memberUid) {
+  if (!cloudUser) return { status: 'self' };
+  if (memberUid === cloudUser.uid) return { status: 'self' };
+  if (friendships.some((fs) => (fs.uids || []).includes(memberUid))) {
+    return { status: 'friend' };
+  }
+  const incoming = incomingRequests.find((r) => r.fromUid === memberUid);
+  if (incoming) return { status: 'incoming', request: incoming };
+  if (outgoingRequests.some((r) => r.toUid === memberUid)) {
+    return { status: 'outgoing' };
+  }
+  return { status: 'none' };
+}
+
+function renderGroupMemberChips(container, ledger, { showHeader = true } = {}) {
+  if (!container || !ledger || !cloudUser) return;
+  const members = ledger.members || [];
+  const hasAddable = members.some((m) => {
+    const rel = getFriendRelationWith(m.id);
+    return rel.status === 'none' || rel.status === 'incoming';
+  });
+
+  const chipsHtml = members
+    .map((m) => {
+      const rel = getFriendRelationWith(m.id);
+      let badgeHtml = '';
+      if (rel.status === 'self') {
+        badgeHtml = '<span class="member-chip-tag">我</span>';
+      } else if (rel.status === 'friend') {
+        badgeHtml = '<span class="member-chip-tag">已是好友</span>';
+      } else if (rel.status === 'outgoing') {
+        badgeHtml = '<span class="member-chip-tag">待同意</span>';
+      } else if (rel.status === 'incoming') {
+        badgeHtml = `<button type="button" class="member-chip-action is-accept" data-gm-accept-req="${esc(rel.request.id)}">同意好友</button>`;
+      } else {
+        badgeHtml = `<button type="button" class="member-chip-action" data-gm-add-uid="${esc(m.id)}" data-gm-add-name="${esc(m.name)}">+ 加好友</button>`;
+      }
+      return `
+        <span class="member-chip">
+          ${renderAvatarHtml(m.name, m.id, 'ios-avatar-xs')}
+          <span class="member-chip-name">${esc(m.name)}</span>
+          ${badgeHtml}
+        </span>
+      `;
+    })
+    .join('');
+
+  container.innerHTML = `
+    ${
+      showHeader
+        ? `<div class="group-members-head">
+            <span>群成员 · ${members.length} 人</span>
+            <span>${hasAddable ? '点击按钮一键互加好友' : '全员已互为好友'}</span>
+          </div>`
+        : ''
+    }
+    <div class="group-members-chips">${chipsHtml}</div>
+  `;
+
+  container.querySelectorAll('[data-gm-add-uid]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!cloudAdapter || !cloudUser) return;
+      const targetUid = btn.dataset.gmAddUid;
+      const targetName = btn.dataset.gmAddName || '群成员';
+      btn.disabled = true;
+      btn.textContent = '发送中';
+      try {
+        await cloudAdapter.sendFriendRequest(
+          cloudUser,
+          { uid: targetUid, displayName: targetName },
+          ledger.currency || 'USD'
+        );
+        showToast(`已向 ${targetName} 发送好友申请`);
+        btn.outerHTML = '<span class="member-chip-tag">待同意</span>';
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+        btn.textContent = '+ 加好友';
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-gm-accept-req]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!cloudAdapter || !cloudUser) return;
+      const req = incomingRequests.find((r) => r.id === btn.dataset.gmAcceptReq);
+      if (!req) return;
+      btn.disabled = true;
+      btn.textContent = '处理中';
+      try {
+        await cloudAdapter.acceptFriendRequest(req, cloudUser);
+        showToast(`已和 ${req.fromName} 成为好友`);
+      } catch (err) {
+        showToast(`同意失败：${err.message}`);
+        btn.disabled = false;
+        btn.textContent = '同意好友';
+      }
+    });
+  });
 }
 
 function renderExpenseCard(ledger, exp, memberMap, uid) {
@@ -1761,9 +1871,8 @@ async function init() {
     }
 
     const memberIds = new Set(ledger.memberUids || (ledger.members || []).map((m) => m.id));
-    const memberNames = (ledger.members || []).map((m) => m.name).join('、');
     $('#group-invite-modal-title').textContent = `添加成员 · ${ledger.name}`;
-    $('#group-invite-current-members').textContent = `当前成员 ${memberIds.size} 人：${memberNames}`;
+    renderGroupMemberChips($('#group-invite-current-members'), ledger, { showHeader: true });
 
     const picker = $('#existing-group-friends-picker');
     const sendBtn = $('#send-existing-group-invites-btn');
@@ -2015,7 +2124,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=17')
+      .register('./sw.js?v=18')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
