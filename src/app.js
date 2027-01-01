@@ -450,7 +450,7 @@ function renderExpensesTab(ledger) {
   let bodyHtml = '';
   if (statusFilter === 'all' || statusFilter === 'unsettled') {
     bodyHtml += `
-      <div class="group-section-title">未结清账单（${filteredUnsettled.length}）</div>
+      <div class="group-section-title">未结清账单 · ${filteredUnsettled.length}</div>
       ${
         filteredUnsettled.length === 0
           ? `<p class="text-muted" style="padding:12px 0;font-size:13px">当前没有未结清账单。</p>`
@@ -460,7 +460,7 @@ function renderExpensesTab(ledger) {
   }
   if (statusFilter === 'all' || statusFilter === 'settled') {
     bodyHtml += `
-      <div class="group-section-title" style="margin-top:16px">已结清账单（${filteredSettled.length}）</div>
+      <div class="group-section-title" style="margin-top:16px">已结清账单 · ${filteredSettled.length}</div>
       ${
         filteredSettled.length === 0
           ? `<p class="text-muted" style="padding:12px 0;font-size:13px">暂无已结清记录。</p>`
@@ -472,9 +472,9 @@ function renderExpensesTab(ledger) {
   $('#tab-content').innerHTML = `
     <div class="toolbar">
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="pill-btn ${statusFilter === 'all' ? 'active' : ''}" data-status-filter="all">全部 (${unsettled.length + settled.length})</button>
-        <button class="pill-btn ${statusFilter === 'unsettled' ? 'active' : ''}" data-status-filter="unsettled">未结清 (${unsettled.length})</button>
-        <button class="pill-btn ${statusFilter === 'settled' ? 'active' : ''}" data-status-filter="settled">已结清 (${settled.length})</button>
+        <button class="pill-btn ${statusFilter === 'all' ? 'active' : ''}" data-status-filter="all">全部 ${unsettled.length + settled.length}</button>
+        <button class="pill-btn ${statusFilter === 'unsettled' ? 'active' : ''}" data-status-filter="unsettled">未结清 ${unsettled.length}</button>
+        <button class="pill-btn ${statusFilter === 'settled' ? 'active' : ''}" data-status-filter="settled">已结清 ${settled.length}</button>
       </div>
       <input id="exp-search" class="input" style="flex:1;min-width:160px" placeholder="搜索项目或备注..." value="${esc(searchQuery)}" />
     </div>
@@ -629,7 +629,7 @@ function renderActivityTab(ledger) {
       ? ''
       : `
         <div style="margin-bottom:16px;padding:12px;border-radius:12px;background:var(--warning-soft)">
-          <div style="font-weight:600;font-size:13px;margin-bottom:8px;color:var(--warning)">已删除账单（可随时恢复）</div>
+          <div style="font-weight:600;font-size:13px;margin-bottom:8px;color:var(--warning)">已删除账单</div>
           ${deletedExpenses
             .map(
               (e) => `
@@ -711,7 +711,7 @@ function openSettleModal(transfer) {
   if (!ledger) return;
   const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
   pendingTransfer = transfer;
-  $('#settle-modal-desc').innerHTML = `<strong>${esc(mMap[transfer.from])}</strong> 向 <strong>${esc(mMap[transfer.to])}</strong> 还款（全额结清后，未结清账单将自动标记为已结清）：`;
+  $('#settle-modal-desc').innerHTML = `<strong>${esc(mMap[transfer.from])}</strong> 向 <strong>${esc(mMap[transfer.to])}</strong> 还款`;
   $('#settle-modal-amount').value = (transfer.amountCents / 100).toFixed(2);
   $('#settle-modal').classList.remove('hidden');
 }
@@ -740,7 +740,7 @@ function openExpenseModal(expenseId = null) {
     presetWrap.style.display = 'block';
     const [m0, m1] = ledger.members;
     $('#direct-preset').innerHTML = `
-      <option value="custom">自定义（使用下方设置）</option>
+      <option value="custom">自定义</option>
       <option value="m0_equal">${esc(m0.name)} 付款，两人均分</option>
       <option value="m1_equal">${esc(m1.name)} 付款，两人均分</option>
       <option value="m0_full_m1">${esc(m0.name)} 付款，${esc(m1.name)} 欠全额</option>
@@ -894,7 +894,7 @@ function softDeleteExpense(id) {
     summary: `删除了「${exp.title}」(${formatCents(exp.amountCents, ledger.currency)})`,
     timestamp: new Date().toISOString().slice(0, 10),
   });
-  showToast('已移入动态日志（可随时恢复）');
+  showToast('已移入动态日志');
   persistLedger(ledger);
 }
 
@@ -998,9 +998,9 @@ async function init() {
     if (!ledger) return;
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
     const url = `${baseUrl}?join=${encodeURIComponent(ledger.inviteCode)}`;
-    const text = `来 Splitmeow 一起记账吧！「${ledger.name}」\n点击链接并用 Google 登录加入：${url}\n（或输入邀请码：${ledger.inviteCode}）`;
+    const text = `来 Splitmeow 一起记账吧，账本：${ledger.name}\n打开链接并用 Google 登录加入：${url}\n邀请码：${ledger.inviteCode}`;
     navigator.clipboard?.writeText(text).then(
-      () => showToast(`已复制邀请链接（邀请码：${ledger.inviteCode}）`),
+      () => showToast('已复制邀请链接'),
       () => showToast(`邀请码：${ledger.inviteCode}`)
     );
   });
@@ -1026,7 +1026,7 @@ async function init() {
     });
     ledger.activity.unshift({
       id: `act_${Date.now()}`,
-      summary: `${mMap[pendingTransfer.from]} 向 ${mMap[pendingTransfer.to]} 结清了 ${formatCents(amountCents, ledger.currency)}${allSettled ? '（全部账单已结清）' : ''}`,
+      summary: `${mMap[pendingTransfer.from]} 向 ${mMap[pendingTransfer.to]} 结清了 ${formatCents(amountCents, ledger.currency)}`,
       timestamp: new Date().toISOString().slice(0, 10),
     });
     pendingTransfer = null;
@@ -1125,7 +1125,7 @@ async function init() {
     a.download = `${ledger.name}_账单.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('CSV 已导出（含结清状态）');
+    showToast('CSV 已导出');
   });
 
   $('#pwa-guide-btn').addEventListener('click', () => $('#pwa-modal').classList.remove('hidden'));
@@ -1139,7 +1139,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=6')
+      .register('./sw.js?v=7')
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }

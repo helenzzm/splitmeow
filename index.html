@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=6" />
+  <link rel="stylesheet" href="./src/styles.css?v=7" />
 </head>
 <body>
   <div class="app-container">
@@ -22,7 +22,7 @@
         <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
         <div>
           <h1>Splitmeow</h1>
-          <p id="cloud-status-badge" class="brand-sub">未登录（本地演示模式）</p>
+          <p id="cloud-status-badge" class="brand-sub">本地演示模式</p>
         </div>
       </div>
       <div class="header-actions">
@@ -257,10 +257,10 @@
         <div>
           <label class="field-label" for="exp-split-mode">分摊方式</label>
           <select id="exp-split-mode" class="select">
-            <option value="equal">均分（自动精确到分）</option>
+            <option value="equal">均分</option>
             <option value="exact">按指定金额</option>
             <option value="shares">按份数 / 权重</option>
-            <option value="full">单人承担全额（如帮代付）</option>
+            <option value="full">单人承担全额</option>
           </select>
         </div>
         <div>
@@ -268,7 +268,7 @@
           <div id="split-members-list" class="split-list"></div>
         </div>
         <div>
-          <label class="field-label" for="exp-notes">备注（可选）</label>
+          <label class="field-label" for="exp-notes">备注</label>
           <input id="exp-notes" class="input" placeholder="如：含小费 / 转账方式" />
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">保存账单</button>
@@ -311,7 +311,7 @@
     </div>
   </div>
 
-  <!-- Add Friend (1-on-1) Modal -->
+  <!-- Add Friend Modal -->
   <div id="friend-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
@@ -326,12 +326,12 @@
         <div>
           <label class="field-label" for="new-friend-currency">默认币种</label>
           <select id="new-friend-currency" class="select">
-            <option value="USD">美元 (USD $)</option>
-            <option value="CNY">人民币 (CNY ¥)</option>
-            <option value="EUR">欧元 (EUR €)</option>
-            <option value="GBP">英镑 (GBP £)</option>
-            <option value="JPY">日元 (JPY ¥)</option>
-            <option value="CAD">加元 (CAD CA$)</option>
+            <option value="USD">USD $ 美元</option>
+            <option value="CNY">CNY ¥ 人民币</option>
+            <option value="EUR">EUR € 欧元</option>
+            <option value="GBP">GBP £ 英镑</option>
+            <option value="JPY">JPY ¥ 日元</option>
+            <option value="CAD">CAD CA$ 加元</option>
           </select>
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">开始 1 对 1 记账</button>
@@ -366,16 +366,16 @@
         <div>
           <label class="field-label" for="new-group-currency">默认币种</label>
           <select id="new-group-currency" class="select">
-            <option value="USD">美元 (USD $)</option>
-            <option value="CNY">人民币 (CNY ¥)</option>
-            <option value="EUR">欧元 (EUR €)</option>
-            <option value="GBP">英镑 (GBP £)</option>
-            <option value="JPY">日元 (JPY ¥)</option>
-            <option value="CAD">加元 (CAD CA$)</option>
+            <option value="USD">USD $ 美元</option>
+            <option value="CNY">CNY ¥ 人民币</option>
+            <option value="EUR">EUR € 欧元</option>
+            <option value="GBP">GBP £ 英镑</option>
+            <option value="JPY">JPY ¥ 日元</option>
+            <option value="CAD">CAD CA$ 加元</option>
           </select>
         </div>
         <div>
-          <label class="field-label" for="new-group-members">朋友昵称（逗号分隔，自动包含「我」）</label>
+          <label class="field-label" for="new-group-members">朋友昵称，多个用逗号隔开</label>
           <input id="new-group-members" class="input" placeholder="例如：小林, 阿杰, Mia" />
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组</button>
@@ -387,19 +387,19 @@
   <div id="pwa-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>添加到 iPhone 主屏幕（$0）</h3>
+        <h3>添加到 iPhone 主屏幕</h3>
         <button id="close-pwa-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
-      <ol style="padding-left:20px;margin:14px 0;display:grid;gap:8px;font-size:14px">
-        <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开 <code>https://helenzzm.github.io/splitmeow/</code>。</li>
-        <li>点击底部工具栏中间的 <strong>「分享」按钮</strong>。</li>
-        <li>向下滑动，点击 <strong>「添加到主屏幕」</strong> → 点击右上角 <strong>「添加」</strong>。</li>
-        <li>此后从桌面猫咪图标打开即为全屏独立 App 体验，无需每年 $99 苹果开发者费用。</li>
+      <ol style="padding-left:20px;margin:14px 0;display:grid;gap:10px;font-size:14px">
+        <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开 <a href="https://helenzzm.github.io/splitmeow/" target="_blank" rel="noopener noreferrer" style="color:var(--primary);text-decoration:underline;word-break:break-all">https://helenzzm.github.io/splitmeow/</a></li>
+        <li>点击底部工具栏中间的 <strong>分享</strong> 按钮</li>
+        <li>向下滑动，点击 <strong>添加到主屏幕</strong>，再点右上角 <strong>添加</strong></li>
+        <li>之后从桌面图标打开即可享受全屏应用体验，全程免费</li>
       </ol>
     </div>
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=6"></script>
+  <script type="module" src="./src/app.js?v=7"></script>
 </body>
 </html>
