@@ -1,14 +1,14 @@
-const CACHE_NAME = 'splitmeow-v5';
+const CACHE_NAME = 'splitmeow-v6';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icons/icon.svg',
-  './src/styles.css?v=5',
+  './src/styles.css?v=6',
   './src/ledger.js',
   './src/storage.js',
   './src/firebase-spark-adapter.js',
-  './src/app.js?v=5',
+  './src/app.js?v=6',
 ];
 
 self.addEventListener('install', (event) => {
@@ -25,8 +25,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first so mobile Safari / PWA always loads fresh deploys when online,
-// falling back to cache only when offline.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);

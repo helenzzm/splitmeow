@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Splitmeow · 1对1与群组记账</title>
   <meta name="description" content="免费、安全、支持添加到 iPhone 主屏幕的 1 对 1 与群组朋友分账应用" />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="theme-color" content="#f2f2f7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Splitmeow" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=5" />
+  <link rel="stylesheet" href="./src/styles.css?v=6" />
 </head>
 <body>
   <div class="app-container">
-    <!-- Persistent Compact Top Header -->
+    <!-- Compact Apple-style Top Header -->
     <header class="top-header">
       <div class="brand-title">
         <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
@@ -28,18 +28,28 @@
       <div class="header-actions">
         <button id="google-auth-btn" class="btn btn-primary btn-sm">Google 登录同步</button>
         <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
-        <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">iPhone 安装</button>
+        <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">安装到桌面</button>
       </div>
     </header>
 
-    <!-- Desktop Top Page Switcher (hidden on detail view) -->
+    <!-- Apple iOS UISegmentedControl Page Switcher -->
     <nav id="top-page-nav" class="page-switcher" aria-label="主导航">
       <button class="page-switch-btn active" data-page="friends">
-        <span>👤 好友（1 对 1）</span>
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4"/>
+          <path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>
+        </svg>
+        <span>好友</span>
         <span id="nav-friends-count" class="nav-count">0</span>
       </button>
       <button class="page-switch-btn" data-page="groups">
-        <span>👥 群组</span>
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="8.5" r="3.2"/>
+          <path d="M3 19.5a6 6 0 0 1 12 0"/>
+          <circle cx="17" cy="9.5" r="2.6"/>
+          <path d="M16.5 14.3a5 5 0 0 1 4.5 5.2"/>
+        </svg>
+        <span>群组</span>
         <span id="nav-groups-count" class="nav-count">0</span>
       </button>
     </nav>
@@ -49,18 +59,21 @@
       <div class="list-summary-card">
         <div class="list-summary-top">
           <div>
-            <h2 class="page-heading">1 对 1 好友</h2>
-            <p class="page-subheading">点击任意好友查看未结清 / 已结清账单</p>
+            <h2 class="page-heading">好友</h2>
+            <p class="page-subheading">1 对 1 账本 · 轻点好友查看明细</p>
           </div>
-          <button id="new-friend-btn" class="btn btn-primary">+ 添加好友</button>
+          <button id="new-friend-btn" class="btn btn-primary btn-pill">
+            <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>添加好友</span>
+          </button>
         </div>
         <div class="summary-grid">
           <div class="stat-box">
-            <div class="stat-label">好友总应收</div>
+            <div class="stat-label">总应收</div>
             <div id="friends-owed" class="stat-value text-pos">$0.00</div>
           </div>
           <div class="stat-box">
-            <div class="stat-label">好友总应付</div>
+            <div class="stat-label">总应付</div>
             <div id="friends-owe" class="stat-value text-neg">$0.00</div>
           </div>
           <div class="stat-box">
@@ -78,18 +91,21 @@
       <div class="list-summary-card">
         <div class="list-summary-top">
           <div>
-            <h2 class="page-heading">多人小组</h2>
-            <p class="page-subheading">点击任意群组查看未结清 / 已结清账单与最少转账方案</p>
+            <h2 class="page-heading">群组</h2>
+            <p class="page-subheading">多人分账 · 轻点群组查看明细与结算</p>
           </div>
-          <button id="new-group-btn" class="btn btn-primary">+ 新建群组</button>
+          <button id="new-group-btn" class="btn btn-primary btn-pill">
+            <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>新建群组</span>
+          </button>
         </div>
         <div class="summary-grid">
           <div class="stat-box">
-            <div class="stat-label">群组总应收</div>
+            <div class="stat-label">群组应收</div>
             <div id="groups-owed" class="stat-value text-pos">$0.00</div>
           </div>
           <div class="stat-box">
-            <div class="stat-label">群组总应付</div>
+            <div class="stat-label">群组应付</div>
             <div id="groups-owe" class="stat-value text-neg">$0.00</div>
           </div>
           <div class="stat-box">
@@ -105,19 +121,34 @@
     <!-- DETAIL VIEW: Transactions ONLY shown when a Friend or Group is opened -->
     <section id="view-detail" class="page-view hidden">
       <div class="detail-topbar">
-        <button id="back-to-list-btn" class="btn btn-secondary">← 返回列表</button>
+        <button id="back-to-list-btn" class="back-link-btn">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span id="back-to-list-label">好友</span>
+        </button>
         <div class="detail-top-actions">
-          <button id="copy-invite-btn" class="btn btn-secondary btn-sm">复制邀请链接</button>
+          <button id="copy-invite-btn" class="btn btn-secondary btn-sm">
+            <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            <span>邀请</span>
+          </button>
           <button id="export-csv-btn" class="btn btn-secondary btn-sm">导出 CSV</button>
         </div>
       </div>
 
       <div class="hero-card">
         <div class="hero-top">
-          <h2 id="hero-group-title" class="hero-title">加载中...</h2>
+          <div class="hero-identity">
+            <div id="hero-avatar"></div>
+            <div>
+              <h2 id="hero-group-title" class="hero-title">加载中...</h2>
+              <p id="hero-subtitle" class="page-subheading"></p>
+            </div>
+          </div>
           <div class="hero-actions">
-            <button id="quick-settle-all-btn" class="btn btn-secondary">一键结清</button>
-            <button id="add-expense-btn" class="btn btn-primary">+ 记一笔</button>
+            <button id="quick-settle-all-btn" class="btn btn-secondary btn-pill">一键结清</button>
+            <button id="add-expense-btn" class="btn btn-primary btn-pill">
+              <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>记一笔</span>
+            </button>
           </div>
         </div>
 
@@ -127,52 +158,63 @@
             <div id="stat-my-balance" class="stat-value">$0.00</div>
           </div>
           <div class="stat-box">
-            <div class="stat-label">未结清账单</div>
-            <div id="stat-unsettled-count" class="stat-value">0 笔</div>
+            <div class="stat-label">未结清</div>
+            <div id="stat-unsettled-count" class="stat-value text-warn">0 笔</div>
           </div>
           <div class="stat-box">
-            <div class="stat-label">已结清账单</div>
+            <div class="stat-label">已结清</div>
             <div id="stat-settled-count" class="stat-value text-pos">0 笔</div>
           </div>
         </div>
 
         <div class="perspective-bar">
-          <span>切换查看视角：</span>
+          <span>视角：</span>
           <div id="perspective-pills" style="display:flex;flex-wrap:wrap;gap:6px"></div>
         </div>
       </div>
 
       <div class="panel-card">
         <div class="tabs">
-          <button class="tab-btn active" data-tab="expenses">账单（未结清 / 已结清）</button>
-          <button class="tab-btn" data-tab="balances">结清方案与还款记录</button>
-          <button class="tab-btn" data-tab="activity">动态与回收站</button>
+          <button class="tab-btn active" data-tab="expenses">账单明细</button>
+          <button class="tab-btn" data-tab="balances">结清方案</button>
+          <button class="tab-btn" data-tab="activity">动态日志</button>
         </div>
         <div id="tab-content" class="panel-body"></div>
       </div>
     </section>
   </div>
 
-  <!-- Native iOS-style Bottom Tab Bar (shown on Friends & Groups pages) -->
+  <!-- Native iOS Frosted Glass Bottom Tab Bar -->
   <nav id="bottom-tab-bar" class="bottom-tab-bar" aria-label="底部导航">
     <button class="bottom-tab-btn active" data-page="friends">
-      <span class="bottom-tab-icon">👤</span>
+      <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="8" r="4"/>
+        <path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>
+      </svg>
       <span>好友</span>
     </button>
     <button class="bottom-tab-btn" data-page="groups">
-      <span class="bottom-tab-icon">👥</span>
+      <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="9" cy="8.5" r="3.2"/>
+        <path d="M3 19.5a6 6 0 0 1 12 0"/>
+        <circle cx="17" cy="9.5" r="2.6"/>
+        <path d="M16.5 14.3a5 5 0 0 1 4.5 5.2"/>
+      </svg>
       <span>群组</span>
     </button>
   </nav>
 
   <!-- Floating Add Button (ONLY inside detail view on mobile) -->
-  <button id="fab-add-btn" class="fab hidden">+ 记一笔</button>
+  <button id="fab-add-btn" class="fab hidden">
+    <svg class="sf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    <span>记一笔</span>
+  </button>
 
   <!-- Expense Modal -->
   <div id="expense-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 id="exp-modal-title" style="margin:0">记一笔新账单</h3>
+      <div class="modal-head">
+        <h3 id="exp-modal-title">记一笔新账单</h3>
         <button id="close-exp-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <form id="expense-form" class="form-grid">
@@ -202,13 +244,13 @@
           <div>
             <label class="field-label" for="exp-category">分类</label>
             <select id="exp-category" class="select">
-              <option value="food">🍽️ 餐饮</option>
-              <option value="transport">⛽ 交通</option>
-              <option value="lodging">🏨 住宿</option>
-              <option value="shopping">🛍️ 购物</option>
-              <option value="utilities">💡 水电</option>
-              <option value="entertainment">🎟️ 娱乐</option>
-              <option value="other">🧾 其他</option>
+              <option value="food">餐饮</option>
+              <option value="transport">交通</option>
+              <option value="lodging">住宿</option>
+              <option value="shopping">购物</option>
+              <option value="utilities">水电</option>
+              <option value="entertainment">娱乐</option>
+              <option value="other">其他</option>
             </select>
           </div>
         </div>
@@ -229,7 +271,7 @@
           <label class="field-label" for="exp-notes">备注（可选）</label>
           <input id="exp-notes" class="input" placeholder="如：含小费 / 转账方式" />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">保存账单</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">保存账单</button>
       </form>
     </div>
   </div>
@@ -237,17 +279,17 @@
   <!-- Settle Up Modal -->
   <div id="settle-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">记录结清还款</h3>
+      <div class="modal-head">
+        <h3>记录结清还款</h3>
         <button id="close-settle-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
-      <p id="settle-modal-desc" style="font-size:14px;margin:12px 0"></p>
+      <p id="settle-modal-desc" style="font-size:14px;margin:12px 0;color:var(--text-muted)"></p>
       <form id="settle-form" class="form-grid">
         <div>
           <label class="field-label" for="settle-modal-amount">结清金额</label>
           <input id="settle-modal-amount" class="input" type="number" step="0.01" min="0.01" required />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">确认已结清</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">确认已结清</button>
       </form>
     </div>
   </div>
@@ -255,8 +297,8 @@
   <!-- Join by Invite Code Modal -->
   <div id="join-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">通过邀请码加入朋友账本</h3>
+      <div class="modal-head">
+        <h3>通过邀请码加入朋友账本</h3>
         <button id="close-join-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <form id="join-form" class="form-grid">
@@ -264,7 +306,7 @@
           <label class="field-label" for="join-code-input">粘贴朋友分享的邀请码</label>
           <input id="join-code-input" class="input" required placeholder="例如：GP-A8K9X2M4P1" />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">加入并同步</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">加入并同步</button>
       </form>
     </div>
   </div>
@@ -272,8 +314,8 @@
   <!-- Add Friend (1-on-1) Modal -->
   <div id="friend-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">添加 1 对 1 记账好友</h3>
+      <div class="modal-head">
+        <h3>添加 1 对 1 好友</h3>
         <button id="close-friend-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <form id="friend-form" class="form-grid">
@@ -292,7 +334,7 @@
             <option value="CAD">加元 (CAD CA$)</option>
           </select>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">开始 1 对 1 记账</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">开始 1 对 1 记账</button>
       </form>
     </div>
   </div>
@@ -300,8 +342,8 @@
   <!-- New Group Modal -->
   <div id="group-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">新建多人记账群组</h3>
+      <div class="modal-head">
+        <h3>新建多人记账群组</h3>
         <button id="close-group-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <form id="group-form" class="form-grid">
@@ -311,8 +353,14 @@
             <input id="new-group-name" class="input" required placeholder="例如：东京滑雪行" />
           </div>
           <div>
-            <label class="field-label" for="new-group-icon">图标 Emoji</label>
-            <input id="new-group-icon" class="input" value="✈️" maxlength="4" />
+            <label class="field-label" for="new-group-icon">群组主题</label>
+            <select id="new-group-icon" class="select">
+              <option value="trip">旅行 / 出行</option>
+              <option value="home">合租 / 居家</option>
+              <option value="dining">聚餐 / 美食</option>
+              <option value="activity">活动 / 运动</option>
+              <option value="other">通用群组</option>
+            </select>
           </div>
         </div>
         <div>
@@ -330,7 +378,7 @@
           <label class="field-label" for="new-group-members">朋友昵称（逗号分隔，自动包含「我」）</label>
           <input id="new-group-members" class="input" placeholder="例如：小林, 阿杰, Mia" />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">创建群组</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px">创建群组</button>
       </form>
     </div>
   </div>
@@ -338,13 +386,13 @@
   <!-- iOS PWA Guide Modal -->
   <div id="pwa-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">添加到 iPhone 主屏幕（$0 替代 App Store）</h3>
+      <div class="modal-head">
+        <h3>添加到 iPhone 主屏幕（$0）</h3>
         <button id="close-pwa-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <ol style="padding-left:20px;margin:14px 0;display:grid;gap:8px;font-size:14px">
         <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开 <code>https://helenzzm.github.io/splitmeow/</code>。</li>
-        <li>点击底部工具栏中间的 <strong>「分享」按钮（方框向上箭头）</strong>。</li>
+        <li>点击底部工具栏中间的 <strong>「分享」按钮</strong>。</li>
         <li>向下滑动，点击 <strong>「添加到主屏幕」</strong> → 点击右上角 <strong>「添加」</strong>。</li>
         <li>此后从桌面猫咪图标打开即为全屏独立 App 体验，无需每年 $99 苹果开发者费用。</li>
       </ol>
@@ -352,6 +400,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=5"></script>
+  <script type="module" src="./src/app.js?v=6"></script>
 </body>
 </html>

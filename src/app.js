@@ -20,26 +20,121 @@ import {
   FirebaseSparkAdapter,
 } from './firebase-spark-adapter.js';
 
-const CATEGORIES = {
-  food: { label: '餐饮', icon: '🍽️' },
-  transport: { label: '交通', icon: '⛽' },
-  lodging: { label: '住宿', icon: '🏨' },
-  shopping: { label: '购物', icon: '🛍️' },
-  utilities: { label: '水电', icon: '💡' },
-  entertainment: { label: '娱乐', icon: '🎟️' },
-  other: { label: '其他', icon: '🧾' },
+// Apple iOS Contacts-inspired soft gradient palettes
+const AVATAR_GRADIENTS = [
+  'linear-gradient(180deg, #34d399 0%, #0d9488 100%)', // Mint -> Teal
+  'linear-gradient(180deg, #60a5fa 0%, #2563eb 100%)', // Sky -> iOS Blue
+  'linear-gradient(180deg, #fb923c 0%, #ea580c 100%)', // Peach -> iOS Orange
+  'linear-gradient(180deg, #f472b6 0%, #db2777 100%)', // Rose -> iOS Pink
+  'linear-gradient(180deg, #a78bfa 0%, #6366f1 100%)', // Soft Indigo
+  'linear-gradient(180deg, #38bdf8 0%, #0284c7 100%)', // Cyan -> Ocean
+  'linear-gradient(180deg, #fbbf24 0%, #d97706 100%)', // Warm Amber
+];
+
+const PALETTE = ['#0f766e', '#2563eb', '#ea580c', '#db2777', '#6366f1', '#0284c7', '#d97706'];
+
+// SF-Symbols-inspired clean vector icons for expenses & groups
+const CATEGORY_META = {
+  food: {
+    label: '餐饮',
+    tint: '#ea580c',
+    bg: 'rgba(234, 88, 12, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v7a3 3 0 0 0 6 0V3M10 3v18M17 3v8a2 2 0 0 0 2 2h0v8"/></svg>',
+  },
+  transport: {
+    label: '交通',
+    tint: '#2563eb',
+    bg: 'rgba(37, 99, 235, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/></svg>',
+  },
+  lodging: {
+    label: '住宿',
+    tint: '#6366f1',
+    bg: 'rgba(99, 102, 241, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>',
+  },
+  shopping: {
+    label: '购物',
+    tint: '#db2777',
+    bg: 'rgba(219, 39, 119, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  },
+  utilities: {
+    label: '水电',
+    tint: '#d97706',
+    bg: 'rgba(217, 119, 6, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
+  },
+  entertainment: {
+    label: '娱乐',
+    tint: '#0d9488',
+    bg: 'rgba(13, 148, 136, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M9 6v12M15 6v12"/></svg>',
+  },
+  other: {
+    label: '其他',
+    tint: '#64748b',
+    bg: 'rgba(100, 116, 139, 0.1)',
+    svg: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6"/></svg>',
+  },
 };
 
-const PALETTE = ['#0f766e', '#2563eb', '#d97706', '#db2777', '#7c3aed', '#059669', '#ea580c'];
+const GROUP_THEME_SVGS = {
+  trip: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
+  home: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>',
+  dining: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v7a3 3 0 0 0 6 0V3M10 3v18M17 3v8a2 2 0 0 0 2 2h0v8"/></svg>',
+  activity: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>',
+  other: '<svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.5" r="3"/><path d="M3 19.5a6 6 0 0 1 12 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.5a4.8 4.8 0 0 1 4.5 5"/></svg>',
+};
+
+const CHEVRON_RIGHT_SVG = '<svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const CHECK_CIRCLE_SVG = '<svg class="sf-icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm-1.2 14.2L7 12.4l1.4-1.4 2.4 2.4 4.8-4.8L17 10z"/></svg>';
+
+function hashIndex(str, mod) {
+  let h = 0;
+  for (let i = 0; i < String(str).length; i++) h = (h * 31 + String(str).charCodeAt(i)) >>> 0;
+  return h % mod;
+}
+
+function getMonogram(name) {
+  const clean = String(name || '?').trim();
+  if (!clean) return '?';
+  // For ASCII names (e.g. "Mia", "Alex Chen"), take initials; for CJK names, take last or first char
+  if (/^[A-Za-z]/.test(clean)) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
+  }
+  return clean.slice(0, 1);
+}
+
+function renderAvatarHtml(name, seed, sizeClass = '') {
+  const grad = AVATAR_GRADIENTS[hashIndex(seed || name, AVATAR_GRADIENTS.length)];
+  return `<span class="ios-avatar ${sizeClass}" style="background:${grad}">${esc(getMonogram(name))}</span>`;
+}
+
+function resolveGroupThemeKey(ledger) {
+  const icon = String(ledger.icon || '').trim();
+  if (icon in GROUP_THEME_SVGS) return icon;
+  if (icon === '🚗' || icon === '✈️' || /游|行|车|飞/.test(ledger.name)) return 'trip';
+  if (icon === '🏠' || /合租|家|公寓|房/.test(ledger.name)) return 'home';
+  if (icon === '🍽️' || /餐|饭|吃|酒/.test(ledger.name)) return 'dining';
+  return 'other';
+}
+
+function renderLedgerAvatarHtml(ledger) {
+  if (ledger.type === 'direct') {
+    return renderAvatarHtml(ledger.name, ledger.id || ledger.name);
+  }
+  const themeKey = resolveGroupThemeKey(ledger);
+  const grad = AVATAR_GRADIENTS[hashIndex(ledger.id || ledger.name, AVATAR_GRADIENTS.length)];
+  return `<span class="ios-group-icon" style="background:${grad}">${GROUP_THEME_SVGS[themeKey]}</span>`;
+}
 
 const localStore = new LocalStorageAdapter();
 let cloudAdapter = null;
 let cloudUser = null;
 let state = null;
 
-// Navigation state:
-// activePage: 'friends' (Page 1: 1-on-1 only) | 'groups' (Page 2: Groups only)
-// selectedLedgerId: null => list page; non-null => detail page showing transactions ONLY for that ledger
 let activePage = 'friends';
 let selectedLedgerId = null;
 let activeTab = 'expenses';
@@ -123,12 +218,12 @@ function renderAuthControls() {
   if (cloudUser) {
     const label = cloudUser.displayName || cloudUser.email || '已登录';
     badge.textContent = `云端实时同步 · ${label}`;
-    authBtn.textContent = '退出登录';
+    authBtn.textContent = '退出';
     authBtn.className = 'btn btn-secondary btn-sm';
     joinBtn.style.display = 'inline-flex';
   } else {
-    badge.textContent = '未登录（本地演示模式）';
-    authBtn.textContent = 'Google 登录同步';
+    badge.textContent = '本地演示模式';
+    authBtn.textContent = 'Google 登录';
     authBtn.className = 'btn btn-primary btn-sm';
     joinBtn.style.display = 'none';
   }
@@ -150,21 +245,21 @@ function renderLedgerRowCard(ledger) {
   if (bal > 0) {
     balHtml = `
       <div class="ledger-row-balance">
-        <div class="ledger-row-bal-label">你应收</div>
+        <div class="ledger-row-bal-label">应收</div>
         <div class="ledger-row-bal-amt text-pos">${formatCents(bal, ledger.currency)}</div>
       </div>
     `;
   } else if (bal < 0) {
     balHtml = `
       <div class="ledger-row-balance">
-        <div class="ledger-row-bal-label">你应付</div>
+        <div class="ledger-row-bal-label">应付</div>
         <div class="ledger-row-bal-amt text-neg">${formatCents(-bal, ledger.currency)}</div>
       </div>
     `;
   } else {
     balHtml = `
       <div class="ledger-row-balance">
-        <span class="badge badge-settled">已结清 ✓</span>
+        <span class="badge badge-settled">${CHECK_CIRCLE_SVG}已结清</span>
       </div>
     `;
   }
@@ -172,7 +267,7 @@ function renderLedgerRowCard(ledger) {
   return `
     <button class="ledger-row-card" data-open-ledger="${esc(ledger.id)}">
       <div class="ledger-row-left">
-        <div class="ledger-row-icon">${esc(ledger.icon)}</div>
+        ${renderLedgerAvatarHtml(ledger)}
         <div class="ledger-row-info">
           <div class="ledger-row-name">${esc(ledger.name)}</div>
           <div class="ledger-row-meta">${esc(metaParts.join(' · '))}</div>
@@ -180,7 +275,7 @@ function renderLedgerRowCard(ledger) {
       </div>
       <div class="ledger-row-right">
         ${balHtml}
-        <span class="chevron" aria-hidden="true">›</span>
+        ${CHEVRON_RIGHT_SVG}
       </div>
     </button>
   `;
@@ -194,12 +289,8 @@ function renderListPages() {
   $('#nav-friends-count').textContent = directs.length;
   $('#nav-groups-count').textContent = groups.length;
 
-  // Friends (1-on-1) summary
   const fSummary = computeOverallSummary(directs, uid)[0] || {
-    currency: 'USD',
-    owedToYouCents: 0,
-    youOweCents: 0,
-    netCents: 0,
+    currency: 'USD', owedToYouCents: 0, youOweCents: 0, netCents: 0,
   };
   $('#friends-owed').textContent = formatCents(fSummary.owedToYouCents, fSummary.currency);
   $('#friends-owe').textContent = formatCents(fSummary.youOweCents, fSummary.currency);
@@ -207,12 +298,8 @@ function renderListPages() {
   fNetEl.textContent = formatCents(fSummary.netCents, fSummary.currency, { showSign: true });
   fNetEl.className = `stat-value ${fSummary.netCents > 0 ? 'text-pos' : fSummary.netCents < 0 ? 'text-neg' : ''}`;
 
-  // Groups summary
   const gSummary = computeOverallSummary(groups, uid)[0] || {
-    currency: 'USD',
-    owedToYouCents: 0,
-    youOweCents: 0,
-    netCents: 0,
+    currency: 'USD', owedToYouCents: 0, youOweCents: 0, netCents: 0,
   };
   $('#groups-owed').textContent = formatCents(gSummary.owedToYouCents, gSummary.currency);
   $('#groups-owe').textContent = formatCents(gSummary.youOweCents, gSummary.currency);
@@ -220,27 +307,27 @@ function renderListPages() {
   gNetEl.textContent = formatCents(gSummary.netCents, gSummary.currency, { showSign: true });
   gNetEl.className = `stat-value ${gSummary.netCents > 0 ? 'text-pos' : gSummary.netCents < 0 ? 'text-neg' : ''}`;
 
-  // Page 1: ONLY 1-on-1 Friends list
   $('#direct-list').innerHTML =
     directs.length > 0
       ? directs.map(renderLedgerRowCard).join('')
       : `
         <div class="empty-state-card">
-          <div style="font-size:28px">🐱</div>
+          <div class="empty-icon-ring">
+            <svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+          </div>
           <div style="font-weight:700">还没有 1 对 1 好友</div>
-          <p class="text-muted" style="margin:0;font-size:13px">点击上方「+ 添加好友」建立专属 1 对 1 账本，或使用邀请码加入朋友。</p>
+          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「添加好友」建立专属 1 对 1 账本，或使用邀请码加入。</p>
         </div>
       `;
 
-  // Page 2: ONLY Groups list
   $('#group-list').innerHTML =
     groups.length > 0
       ? groups.map(renderLedgerRowCard).join('')
       : `
         <div class="empty-state-card">
-          <div style="font-size:28px">✈️</div>
+          <div class="empty-icon-ring">${GROUP_THEME_SVGS.other}</div>
           <div style="font-weight:700">还没有记账群组</div>
-          <p class="text-muted" style="margin:0;font-size:13px">点击上方「+ 新建群组」和朋友一起旅行、合租记账，或输入邀请码加入。</p>
+          <p class="text-muted" style="margin:0;font-size:13px">轻点上方「新建群组」和朋友一起旅行或合租记账。</p>
         </div>
       `;
 
@@ -253,18 +340,23 @@ function renderHero(ledger, balances, transfers) {
   const uid = getCurrentUserIdForLedger(ledger);
   const { unsettled, settled } = partitionExpensesByStatus(ledger.expenses);
   const myBal = balances[uid] || 0;
-  const typeTag = ledger.type === 'direct' ? '1 对 1 好友' : `多人小组 · ${ledger.members.length} 人`;
 
-  $('#back-to-list-btn').textContent = ledger.type === 'direct' ? '← 返回好友列表' : '← 返回群组列表';
-  $('#hero-group-title').innerHTML = `<span>${esc(ledger.icon)}</span> ${esc(ledger.name)} <span class="badge badge-neutral">${typeTag}</span>`;
+  $('#back-to-list-label').textContent = ledger.type === 'direct' ? '好友' : '群组';
+  $('#hero-avatar').innerHTML = renderLedgerAvatarHtml(ledger);
+  $('#hero-group-title').textContent = ledger.name;
+  $('#hero-subtitle').textContent =
+    ledger.type === 'direct'
+      ? `1 对 1 专属账本 · ${ledger.currency}`
+      : `多人小组 · ${ledger.members.length} 人 · ${ledger.currency}`;
+
   $('#stat-unsettled-count').textContent = `${unsettled.length} 笔`;
   $('#stat-settled-count').textContent = `${settled.length} 笔`;
 
   const myEl = $('#stat-my-balance');
   myEl.textContent = formatCents(myBal, ledger.currency, { showSign: true });
-  myEl.className = `stat-value ${myBal > 0 ? 'text-pos' : myBal < 0 ? 'text-neg' : ''}`;
+  myEl.className = `stat-value ${myBal > 0 ? 'text-pos' : myBal < 0 ? 'text-neg' : 'text-pos'}`;
   $('#stat-my-label').textContent =
-    myBal > 0 ? '当前净应收' : myBal < 0 ? '当前净应付' : '已全部结清 ✓';
+    myBal > 0 ? '当前应收' : myBal < 0 ? '当前应付' : '已全部结清';
 
   const settleAllBtn = $('#quick-settle-all-btn');
   if (transfers.length > 0) {
@@ -293,7 +385,7 @@ function renderHero(ledger, balances, transfers) {
 }
 
 function renderExpenseCard(ledger, exp, memberMap, uid) {
-  const cat = CATEGORIES[exp.category] || CATEGORIES.other;
+  const cat = CATEGORY_META[exp.category] || CATEGORY_META.other;
   const payer = memberMap[exp.paidBy]?.name || '未知';
   const delta = getUserExpenseDelta(exp, uid);
   const isSettled = Boolean(exp.settledAt);
@@ -305,12 +397,12 @@ function renderExpenseCard(ledger, exp, memberMap, uid) {
       : '未参与';
   const deltaClass = isSettled ? 'text-muted' : delta > 0 ? 'text-pos' : delta < 0 ? 'text-neg' : 'text-muted';
   const statusBadge = isSettled
-    ? `<span class="badge badge-settled">✓ 已结清 · ${esc(exp.settledAt.slice(5, 10))}</span>`
-    : `<span class="badge badge-unsettled">● 未结清</span>`;
+    ? `<span class="badge badge-settled">${CHECK_CIRCLE_SVG}已结清 · ${esc(exp.settledAt.slice(5, 10))}</span>`
+    : `<span class="badge badge-unsettled">未结清</span>`;
 
   return `
     <div class="expense-row ${isSettled ? 'is-settled' : ''}">
-      <div class="cat-badge">${cat.icon}</div>
+      <div class="cat-badge" style="color:${cat.tint};background:${cat.bg}">${cat.svg}</div>
       <div class="expense-main">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="expense-title">${esc(exp.title)}</span>
@@ -361,7 +453,7 @@ function renderExpensesTab(ledger) {
       <div class="group-section-title">未结清账单（${filteredUnsettled.length}）</div>
       ${
         filteredUnsettled.length === 0
-          ? `<p class="text-muted" style="padding:12px 0;font-size:13px">🎉 当前没有未结清账单。</p>`
+          ? `<p class="text-muted" style="padding:12px 0;font-size:13px">当前没有未结清账单。</p>`
           : filteredUnsettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')
       }
     `;
@@ -413,7 +505,7 @@ function renderExpensesTab(ledger) {
         summary: `已结清单笔账单「${exp?.title || ''}」`,
         timestamp: new Date().toISOString().slice(0, 10),
       });
-      showToast('已标记为已结清 ✓');
+      showToast('已标记为已结清');
       persistLedger(ledger);
     });
   });
@@ -447,7 +539,7 @@ function renderBalancesTab(ledger, balances, transfers) {
 
   const transfersHtml =
     transfers.length === 0
-      ? `<div class="transfer-card"><span>🎉 当前所有账目已全部结清，无需转账！</span></div>`
+      ? `<div class="transfer-card"><span class="text-pos" style="display:inline-flex;align-items:center;gap:6px;font-weight:600">${CHECK_CIRCLE_SVG}当前所有账目已全部结清，无需转账</span></div>`
       : transfers
           .map(
             (t, idx) => `
@@ -457,8 +549,8 @@ function renderBalancesTab(ledger, balances, transfers) {
                   <div class="text-muted" style="font-size:12px">待结清建议转账</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:10px">
-                  <strong style="font-size:16px">${formatCents(t.amountCents, ledger.currency)}</strong>
-                  <button class="btn btn-primary btn-sm" data-settle-idx="${idx}">一键结清</button>
+                  <strong style="font-size:16px;font-variant-numeric:tabular-nums">${formatCents(t.amountCents, ledger.currency)}</strong>
+                  <button class="btn btn-primary btn-sm btn-pill" data-settle-idx="${idx}">一键结清</button>
                 </div>
               </div>
             `
@@ -471,11 +563,11 @@ function renderBalancesTab(ledger, balances, transfers) {
       return `
         <div class="balance-row">
           <div style="display:flex;align-items:center;gap:10px">
-            <span class="avatar" style="background:${esc(m.color || '#0f766e')}">${esc(m.name.slice(0, 1))}</span>
-            <span>${esc(m.name)}</span>
+            ${renderAvatarHtml(m.name, m.id || m.name, 'ios-avatar-sm')}
+            <span style="font-weight:500">${esc(m.name)}</span>
           </div>
-          <strong class="${bal > 0 ? 'text-pos' : bal < 0 ? 'text-neg' : 'text-muted'}">
-            ${bal > 0 ? `应收 ${formatCents(bal, ledger.currency)}` : bal < 0 ? `应付 ${formatCents(-bal, ledger.currency)}` : '已结清 ✓'}
+          <strong class="${bal > 0 ? 'text-pos' : bal < 0 ? 'text-neg' : 'text-muted'}" style="font-variant-numeric:tabular-nums">
+            ${bal > 0 ? `应收 ${formatCents(bal, ledger.currency)}` : bal < 0 ? `应付 ${formatCents(-bal, ledger.currency)}` : '已结清'}
           </strong>
         </div>
       `;
@@ -497,7 +589,7 @@ function renderBalancesTab(ledger, balances, transfers) {
                 </div>
                 <div class="text-muted" style="font-size:12px">${esc(s.note || '结清转账')} · ${esc((s.createdAt || '').slice(0, 10))}</div>
               </div>
-              <strong class="text-pos">${formatCents(s.amountCents, ledger.currency)}</strong>
+              <strong class="text-pos" style="font-variant-numeric:tabular-nums">${formatCents(s.amountCents, ledger.currency)}</strong>
             </div>
           `
           )
@@ -506,7 +598,7 @@ function renderBalancesTab(ledger, balances, transfers) {
   $('#tab-content').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
       <h3 style="margin:0;font-size:15px">${ledger.type === 'direct' ? '1 对 1 结清方案' : '最少转账结算方案'}</h3>
-      <button id="copy-settlement-btn" class="btn btn-secondary btn-sm">复制微信/群聊文案</button>
+      <button id="copy-settlement-btn" class="btn btn-secondary btn-sm">复制结算文案</button>
     </div>
     ${transfersHtml}
     <h3 style="margin:18px 0 8px;font-size:15px">成员净余额</h3>
@@ -584,7 +676,6 @@ function render() {
   const selected = getSelectedLedger();
   const isDetail = Boolean(selected);
 
-  // Show/hide top-level nav vs detail view
   $('#top-page-nav').classList.toggle('hidden', isDetail);
   $('#bottom-tab-bar').classList.toggle('hidden', isDetail);
   $('#fab-add-btn').classList.toggle('hidden', !isDetail);
@@ -635,7 +726,7 @@ function openExpenseModal(expenseId = null) {
   $('#exp-modal-title').textContent = existing
     ? '编辑账单'
     : ledger.type === 'direct'
-    ? `与 ${ledger.name} 记一笔（1 对 1）`
+    ? `与 ${ledger.name} 记一笔`
     : `在「${ledger.name}」记一笔`;
   $('#exp-title').value = existing ? existing.title : '';
   $('#exp-amount').value = existing ? (existing.amountCents / 100).toFixed(2) : '';
@@ -940,7 +1031,7 @@ async function init() {
     });
     pendingTransfer = null;
     $('#settle-modal').classList.add('hidden');
-    showToast(allSettled ? '已全部结清 ✓' : '已记录部分还款');
+    showToast(allSettled ? '已全部结清' : '已记录部分还款');
     persistLedger(ledger);
   });
   $('#close-settle-modal').addEventListener('click', () => $('#settle-modal').classList.add('hidden'));
@@ -958,7 +1049,7 @@ async function init() {
       id: generateSecureId('dir'),
       type: 'direct',
       name,
-      icon: '👤',
+      icon: 'direct',
       currency,
       inviteCode: generateInviteCode('DM'),
       createdBy: myId,
@@ -987,7 +1078,7 @@ async function init() {
   $('#group-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const name = $('#new-group-name').value.trim();
-    const icon = $('#new-group-icon').value.trim() || '✈️';
+    const icon = $('#new-group-icon').value.trim() || 'trip';
     const currency = $('#new-group-currency').value;
     const rawMembers = $('#new-group-members').value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
     if (!name) return showToast('请输入群组名称');
@@ -1048,7 +1139,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=5')
+      .register('./sw.js?v=6')
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
