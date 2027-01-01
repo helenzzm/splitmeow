@@ -1,14 +1,14 @@
-const CACHE_NAME = 'splitmeow-v18';
+const CACHE_NAME = 'splitmeow-v19';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icons/icon.svg',
-  './src/styles.css?v=18',
+  './src/styles.css?v=19',
   './src/ledger.js',
   './src/storage.js',
   './src/firebase-spark-adapter.js',
-  './src/app.js?v=18',
+  './src/app.js?v=19',
 ];
 
 self.addEventListener('install', (event) => {

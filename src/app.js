@@ -137,9 +137,13 @@ function renderLedgerAvatarHtml(ledger, currentUid) {
 }
 
 const localStore = new LocalStorageAdapter();
+const CLOUD_CACHE_KEY = 'splitmeow_cloud_cache_v1';
+
 let cloudAdapter = null;
 let cloudUser = null;
-let state = null;
+let cachedSessionUser = null;
+let authResolved = false;
+let state = { activeUserId: 'u_me', ledgers: [] };
 
 // Real-time social streams when authenticated
 let friendships = [];
@@ -155,6 +159,41 @@ let statusFilter = 'all';
 let searchQuery = '';
 let editingExpenseId = null;
 let pendingTransfer = null;
+
+function readCloudCache() {
+  try {
+    const raw = localStorage.getItem(CLOUD_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCloudCache() {
+  if (!cloudUser?.uid) return;
+  try {
+    localStorage.setItem(
+      CLOUD_CACHE_KEY,
+      JSON.stringify({
+        uid: cloudUser.uid,
+        displayName: cloudUser.displayName || '',
+        email: cloudUser.email || '',
+        ledgers: Array.isArray(state?.ledgers) ? state.ledgers : [],
+        friendships: Array.isArray(friendships) ? friendships : [],
+        savedAt: Date.now(),
+      })
+    );
+  } catch {}
+}
+
+function clearCloudCache() {
+  try {
+    localStorage.removeItem(CLOUD_CACHE_KEY);
+  } catch {}
+}
 
 const urlParams = new URLSearchParams(window.location.search);
 let pendingGroupJoinCode = urlParams.get('join') || '';
@@ -184,8 +223,9 @@ function getSelectedLedger() {
 }
 
 function getCurrentUserIdForLedger(ledger) {
-  if (!ledger) return cloudUser?.uid || state.activeUserId || 'u_me';
-  if (cloudUser && ledger.members.some((m) => m.id === cloudUser.uid)) return cloudUser.uid;
+  const effectiveUid = cloudUser?.uid || cachedSessionUser?.uid;
+  if (!ledger) return effectiveUid || state.activeUserId || 'u_me';
+  if (effectiveUid && ledger.members.some((m) => m.id === effectiveUid)) return effectiveUid;
   if (ledger.members.some((m) => m.id === state.activeUserId)) return state.activeUserId;
   return ledger.members[0]?.id || 'u_me';
 }
@@ -198,6 +238,7 @@ async function persistLedger(ledger) {
   if (cloudAdapter && cloudUser && ledger) {
     try {
       await cloudAdapter.saveLedger(ledger, cloudUser.uid);
+      writeCloudCache();
     } catch (err) {
       showToast(`云端同步失败：${err.message}`);
     }
@@ -236,8 +277,9 @@ function renderAuthControls() {
   const joinBtn = $('#join-code-btn');
   const banner = $('#pending-invite-banner');
 
+  const activeAccount = cloudUser || cachedSessionUser;
   const hasPendingLink = Boolean(pendingGroupJoinCode || pendingFriendInviteCode);
-  banner.classList.toggle('hidden', Boolean(cloudUser) || !hasPendingLink);
+  banner.classList.toggle('hidden', Boolean(activeAccount) || !authResolved || !hasPendingLink);
 
   if (cloudUser) {
     const label = cloudUser.displayName || cloudUser.email || '已登录';
@@ -245,6 +287,17 @@ function renderAuthControls() {
     authBtn.textContent = '退出';
     authBtn.className = 'btn btn-secondary btn-sm';
     joinBtn.style.display = 'inline-flex';
+  } else if (cachedSessionUser) {
+    const label = cachedSessionUser.displayName || cachedSessionUser.email || '已登录';
+    badge.textContent = `同步中 · ${label}`;
+    authBtn.textContent = '退出';
+    authBtn.className = 'btn btn-secondary btn-sm';
+    joinBtn.style.display = 'inline-flex';
+  } else if (!authResolved) {
+    badge.textContent = '正在连接云端...';
+    authBtn.textContent = 'Google 登录';
+    authBtn.className = 'btn btn-secondary btn-sm';
+    joinBtn.style.display = 'none';
   } else {
     badge.textContent = '本地演示模式';
     authBtn.textContent = 'Google 登录';
@@ -519,9 +572,21 @@ function renderListPages() {
   gNetEl.textContent = formatCents(gSummary.netCents, gSummary.currency, { showSign: true });
   gNetEl.className = `stat-value ${gSummary.netCents > 0 ? 'text-pos' : gSummary.netCents < 0 ? 'text-neg' : ''}`;
 
+  const isInitialLoading = !authResolved && !cachedSessionUser && state.ledgers.length === 0;
+
   $('#direct-list').innerHTML =
     directs.length > 0
       ? directs.map(renderLedgerRowCard).join('')
+      : isInitialLoading
+      ? `
+        <div class="empty-state-card">
+          <div class="empty-icon-ring">
+            <svg class="sf-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+          </div>
+          <div style="font-weight:700">正在同步你的好友账本</div>
+          <p class="text-muted" style="margin:0;font-size:13px">正在连接云端，请稍候...</p>
+        </div>
+      `
       : `
         <div class="empty-state-card">
           <div class="empty-icon-ring">
@@ -535,6 +600,14 @@ function renderListPages() {
   $('#group-list').innerHTML =
     groups.length > 0
       ? groups.map(renderLedgerRowCard).join('')
+      : isInitialLoading
+      ? `
+        <div class="empty-state-card">
+          <div class="empty-icon-ring">${GROUP_THEME_SVGS.other}</div>
+          <div style="font-weight:700">正在同步你的群组账本</div>
+          <p class="text-muted" style="margin:0;font-size:13px">正在连接云端，请稍候...</p>
+        </div>
+      `
       : `
         <div class="empty-state-card">
           <div class="empty-icon-ring">${GROUP_THEME_SVGS.other}</div>
@@ -584,7 +657,7 @@ function renderHero(ledger, balances, transfers) {
 
   // Only show perspective switcher in local demo mode
   const pWrap = $('#perspective-bar-wrap');
-  if (cloudUser) {
+  if (cloudUser || cachedSessionUser) {
     pWrap.classList.add('hidden');
   } else {
     pWrap.classList.remove('hidden');
@@ -1670,33 +1743,54 @@ async function tryHandlePendingLinks(user) {
   }
 }
 
+let authFallbackTimer = null;
+
 async function initCloud() {
   const cfg = getSavedFirebaseConfig();
-  if (!cfg) return;
+  if (!cfg) {
+    authResolved = true;
+    if (!cachedSessionUser) {
+      state = await localStore.loadState();
+      render();
+    }
+    return;
+  }
   try {
     cloudAdapter = new FirebaseSparkAdapter(cfg);
     await cloudAdapter.init();
     cloudAdapter.onAuthChange(async (user) => {
+      if (authFallbackTimer) {
+        clearTimeout(authFallbackTimer);
+        authFallbackTimer = null;
+      }
+      authResolved = true;
+      const prevCachedUid = cachedSessionUser?.uid || null;
       cloudUser = user;
+      cachedSessionUser = null;
+
       if (user) {
-        state.activeUserId = user.uid;
-        try {
-          await cloudAdapter.ensureUserProfile(user);
-        } catch (err) {
-          showToast(`档案同步失败：${err.message}`);
+        if (prevCachedUid && prevCachedUid !== user.uid) {
+          state = { activeUserId: user.uid, ledgers: [] };
+          friendships = [];
+          selectedLedgerId = null;
+        } else {
+          state.activeUserId = user.uid;
         }
-        cloudAdapter.recordAnalyticsVisit(user).catch(() => {});
-        await tryHandlePendingLinks(user);
+        renderAuthControls();
+
+        // Subscribe immediately in parallel so real data arrives with minimum latency
         cloudAdapter.subscribeUserData(user.uid, {
           onLedgers: (remoteLedgers) => {
             state.ledgers = remoteLedgers;
             if (selectedLedgerId && !state.ledgers.some((l) => l.id === selectedLedgerId)) {
               selectedLedgerId = null;
             }
+            writeCloudCache();
             render();
           },
           onFriendships: (rows) => {
             friendships = rows;
+            writeCloudCache();
             render();
           },
           onIncomingRequests: (rows) => {
@@ -1717,7 +1811,14 @@ async function initCloud() {
           },
           onError: (err) => showToast(`云端同步受限：${err.message}`),
         });
+
+        cloudAdapter.ensureUserProfile(user).catch((err) => {
+          showToast(`档案同步失败：${err.message}`);
+        });
+        cloudAdapter.recordAnalyticsVisit(user).catch(() => {});
+        tryHandlePendingLinks(user).catch(() => {});
       } else {
+        clearCloudCache();
         friendships = [];
         incomingRequests = [];
         outgoingRequests = [];
@@ -1729,6 +1830,11 @@ async function initCloud() {
       }
     });
   } catch (err) {
+    authResolved = true;
+    if (!cachedSessionUser) {
+      state = await localStore.loadState();
+      render();
+    }
     showToast(`云端初始化失败：${err.message}`);
   }
 }
@@ -1741,7 +1847,28 @@ async function init() {
     return;
   }
 
-  state = await localStore.loadState();
+  const cached = readCloudCache();
+  if (cached) {
+    cachedSessionUser = {
+      uid: cached.uid,
+      displayName: cached.displayName || '',
+      email: cached.email || '',
+    };
+    state = {
+      activeUserId: cached.uid,
+      ledgers: Array.isArray(cached.ledgers) ? cached.ledgers : [],
+    };
+    friendships = Array.isArray(cached.friendships) ? cached.friendships : [];
+  } else {
+    state = { activeUserId: 'u_me', ledgers: [] };
+    authFallbackTimer = setTimeout(async () => {
+      if (!authResolved && !cloudUser && !cachedSessionUser) {
+        authResolved = true;
+        state = await localStore.loadState();
+        render();
+      }
+    }, 2500);
+  }
 
   document.querySelectorAll('[data-page]').forEach((btn) => {
     btn.addEventListener('click', () => switchPage(btn.dataset.page));
@@ -1758,7 +1885,9 @@ async function init() {
 
   $('#google-auth-btn').addEventListener('click', async () => {
     if (!cloudAdapter) return showToast('云端尚未就绪，请刷新重试');
-    if (cloudUser) {
+    if (cloudUser || cachedSessionUser) {
+      clearCloudCache();
+      cachedSessionUser = null;
       await cloudAdapter.signOut();
       showToast('已退出登录');
     } else {
@@ -2124,7 +2253,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=18')
+      .register('./sw.js?v=19')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
