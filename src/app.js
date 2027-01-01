@@ -1041,7 +1041,16 @@ async function init() {
   $('#close-pwa-modal').addEventListener('click', () => $('#pwa-modal').classList.add('hidden'));
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let refreshed = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshed) return;
+      refreshed = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker
+      .register('./sw.js?v=5')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 
   render();
