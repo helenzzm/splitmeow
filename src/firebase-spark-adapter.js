@@ -1,21 +1,60 @@
 /**
- * Path 1 ($0, No-Credit-Card) Firebase Spark Cloud Adapter
+ * Path 1 ($0, No-Credit-Card) Firebase Spark Cloud Adapter for Splitmeow
  * Uses Firebase Auth (Google Sign-In) + Cloud Firestore (Spark free tier, no credit card).
  */
 
 const CONFIG_KEY = 'splitmeow_firebase_cfg';
 const FB_VERSION = '11.3.1';
 
+// Public Firebase Web App configuration for project "splitmeow" (Spark free plan).
+// Security is enforced server-side by Google Sign-In + firestore.rules, not by hiding this config.
+export const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA4SMuJdWaIMSNQEGJlwknmk8hONF9xKYY',
+  authDomain: 'splitmeow.firebaseapp.com',
+  projectId: 'splitmeow',
+  storageBucket: 'splitmeow.firebasestorage.app',
+  messagingSenderId: '86165670711',
+  appId: '1:86165670711:web:84efe9c26fc766f312a8b2',
+};
+
+export function generateSecureId(prefix = 'ldg') {
+  if (globalThis.crypto?.randomUUID) {
+    return `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
+  }
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(24);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) suffix += alphabet[bytes[i] % alphabet.length];
+  return `${prefix}_${suffix}`;
+}
+
+export function generateInviteCode(prefix = 'SM') {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(10);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let code = '';
+  for (let i = 0; i < bytes.length; i++) code += alphabet[bytes[i] % alphabet.length];
+  return `${prefix}-${code}`;
+}
+
 export function getSavedFirebaseConfig() {
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
-    if (!raw) return null;
-    const cfg = JSON.parse(raw);
-    if (cfg && cfg.apiKey && cfg.authDomain && cfg.projectId) return cfg;
-  } catch {
-    return null;
-  }
-  return null;
+    if (raw) {
+      const cfg = JSON.parse(raw);
+      if (cfg && cfg.apiKey && cfg.authDomain && cfg.projectId) return cfg;
+    }
+  } catch {}
+  return DEFAULT_FIREBASE_CONFIG;
 }
 
 export function saveFirebaseConfig(configObj) {
@@ -27,6 +66,18 @@ export function saveFirebaseConfig(configObj) {
 
 export function clearFirebaseConfig() {
   localStorage.removeItem(CONFIG_KEY);
+}
+
+function buildErrorInfo(err, operationType, path, auth) {
+  const user = auth?.currentUser;
+  return {
+    error: err?.message || String(err),
+    operationType,
+    path,
+    authInfo: user
+      ? { userId: user.uid, email: user.email }
+      : { userId: null, email: null },
+  };
 }
 
 export class FirebaseSparkAdapter {
@@ -80,40 +131,70 @@ export class FirebaseSparkAdapter {
     this.unsubscribe = this.fbStore.onSnapshot(
       q,
       (snap) => {
-        const ledgers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const ledgers = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
         onUpdate(ledgers);
       },
-      (err) => onError?.(err)
+      (err) => {
+        const info = buildErrorInfo(err, 'list', 'ledgers', this.auth);
+        console.error('FirestoreErrorInfo', JSON.stringify(info));
+        onError?.(err, info);
+      }
     );
     return this.unsubscribe;
   }
 
   async saveLedger(ledger, currentUid) {
+    const nowIso = new Date().toISOString();
+    const createdBy = ledger.createdBy || currentUid;
     const memberUids = Array.isArray(ledger.memberUids) && ledger.memberUids.length
-      ? [...new Set([...ledger.memberUids, currentUid])]
+      ? [...ledger.memberUids]
       : [currentUid];
-    const ledgerRef = this.fbStore.doc(this.db, 'ledgers', ledger.id);
-    await this.fbStore.setDoc(
-      ledgerRef,
-      {
-        ...ledger,
-        memberUids,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-    if (ledger.inviteCode) {
-      const inviteRef = this.fbStore.doc(this.db, 'invites', ledger.inviteCode);
-      await this.fbStore.setDoc(
-        inviteRef,
-        {
+    const inviteCode = ledger.inviteCode && ledger.inviteCode.length >= 8
+      ? ledger.inviteCode
+      : generateInviteCode(ledger.type === 'direct' ? 'DM' : 'GP');
+
+    const payload = {
+      id: ledger.id,
+      type: ledger.type,
+      name: String(ledger.name || '').slice(0, 80),
+      icon: String(ledger.icon || (ledger.type === 'direct' ? '👤' : '✈️')).slice(0, 16),
+      currency: ledger.currency || 'USD',
+      inviteCode,
+      createdBy,
+      createdAt: ledger.createdAt || nowIso,
+      updatedAt: nowIso,
+      memberUids,
+      members: ledger.members || [],
+      joinProofs: ledger.joinProofs && typeof ledger.joinProofs === 'object' ? ledger.joinProofs : {},
+      expenses: ledger.expenses || [],
+      settlements: ledger.settlements || [],
+      activity: ledger.activity || [],
+    };
+
+    try {
+      await this.fbStore.setDoc(this.fbStore.doc(this.db, 'ledgers', ledger.id), payload);
+    } catch (err) {
+      const info = buildErrorInfo(err, 'write', `ledgers/${ledger.id}`, this.auth);
+      console.error('FirestoreErrorInfo', JSON.stringify(info));
+      throw err;
+    }
+
+    if (createdBy === currentUid) {
+      try {
+        await this.fbStore.setDoc(this.fbStore.doc(this.db, 'invites', inviteCode), {
           ledgerId: ledger.id,
           createdBy: currentUid,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+          updatedAt: nowIso,
+        });
+      } catch (err) {
+        const info = buildErrorInfo(err, 'write', `invites/${inviteCode}`, this.auth);
+        console.error('FirestoreErrorInfo', JSON.stringify(info));
+      }
     }
+
+    Object.assign(ledger, payload);
   }
 
   async joinByInviteCode(inviteCode, user) {
@@ -124,12 +205,19 @@ export class FirebaseSparkAdapter {
 
     const { ledgerId } = inviteSnap.data();
     const ledgerRef = this.fbStore.doc(this.db, 'ledgers', ledgerId);
-    const displayName = user.displayName || user.email?.split('@')[0] || '新朋友';
-    await this.fbStore.updateDoc(ledgerRef, {
-      memberUids: this.fbStore.arrayUnion(user.uid),
-      members: this.fbStore.arrayUnion({ id: user.uid, name: displayName, color: '#2563eb' }),
-      updatedAt: new Date().toISOString(),
-    });
+    const displayName = String(user.displayName || user.email?.split('@')[0] || '新朋友').trim().slice(0, 80) || '新朋友';
+    try {
+      await this.fbStore.updateDoc(ledgerRef, {
+        memberUids: this.fbStore.arrayUnion(user.uid),
+        members: this.fbStore.arrayUnion({ id: user.uid, name: displayName, color: '#2563eb' }),
+        [`joinProofs.${user.uid}`]: code,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const info = buildErrorInfo(err, 'update', `ledgers/${ledgerId}`, this.auth);
+      console.error('FirestoreErrorInfo', JSON.stringify(info));
+      throw err;
+    }
     return ledgerId;
   }
 }

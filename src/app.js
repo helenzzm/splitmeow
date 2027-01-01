@@ -1,5 +1,4 @@
 import {
-  CURRENCIES,
   toCents,
   formatCents,
   computeSplits,
@@ -16,8 +15,8 @@ import {
 import { LocalStorageAdapter } from './storage.js';
 import {
   getSavedFirebaseConfig,
-  saveFirebaseConfig,
-  clearFirebaseConfig,
+  generateInviteCode,
+  generateSecureId,
   FirebaseSparkAdapter,
 } from './firebase-spark-adapter.js';
 
@@ -38,10 +37,11 @@ let cloudAdapter = null;
 let cloudUser = null;
 let state = null;
 let activeTab = 'expenses';
-let statusFilter = 'all'; // 'all' | 'unsettled' | 'settled'
+let statusFilter = 'all';
 let searchQuery = '';
 let editingExpenseId = null;
 let pendingTransfer = null;
+let pendingInviteCode = new URLSearchParams(window.location.search).get('join') || '';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -58,29 +58,51 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 2400);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
 function getActiveLedger() {
+  if (!state.ledgers.length) return null;
   return state.ledgers.find((l) => l.id === state.activeLedgerId) || state.ledgers[0];
 }
 
 function getCurrentUserIdForLedger(ledger) {
+  if (!ledger) return cloudUser?.uid || state.activeUserId || 'u_me';
   if (cloudUser && ledger.members.some((m) => m.id === cloudUser.uid)) return cloudUser.uid;
   if (ledger.members.some((m) => m.id === state.activeUserId)) return state.activeUserId;
   return ledger.members[0]?.id || 'u_me';
 }
 
 async function persistLedger(ledger) {
-  await localStore.saveState(state);
   if (cloudAdapter && cloudUser && ledger) {
     try {
       await cloudAdapter.saveLedger(ledger, cloudUser.uid);
     } catch (err) {
       showToast(`云端同步失败：${err.message}`);
     }
+  } else {
+    await localStore.saveState(state);
   }
   render();
+}
+
+function renderAuthControls() {
+  const badge = $('#cloud-status-badge');
+  const authBtn = $('#google-auth-btn');
+  const joinBtn = $('#join-code-btn');
+
+  if (cloudUser) {
+    const label = cloudUser.displayName || cloudUser.email || '已登录';
+    badge.textContent = `云端实时同步 · ${label}`;
+    authBtn.textContent = '退出登录';
+    authBtn.className = 'btn btn-secondary btn-sm';
+    joinBtn.style.display = 'inline-flex';
+  } else {
+    badge.textContent = '未登录（本地演示模式）';
+    authBtn.textContent = 'Google 登录同步';
+    authBtn.className = 'btn btn-primary btn-sm';
+    joinBtn.style.display = 'none';
+  }
 }
 
 function renderOverallBar() {
@@ -122,17 +144,51 @@ function renderLedgerItem(ledger) {
 function renderSidebar() {
   const directs = state.ledgers.filter((l) => l.type === 'direct');
   const groups = state.ledgers.filter((l) => l.type === 'group');
-  $('#direct-list').innerHTML = directs.map(renderLedgerItem).join('') || '<p class="text-muted" style="padding:8px 12px;font-size:12px">暂无好友</p>';
-  $('#group-list').innerHTML = groups.map(renderLedgerItem).join('') || '<p class="text-muted" style="padding:8px 12px;font-size:12px">暂无群组</p>';
+  $('#direct-list').innerHTML =
+    directs.map(renderLedgerItem).join('') ||
+    '<p class="text-muted" style="padding:8px 12px;font-size:12px">点击「+ 好友」开始 1 对 1 记账</p>';
+  $('#group-list').innerHTML =
+    groups.map(renderLedgerItem).join('') ||
+    '<p class="text-muted" style="padding:8px 12px;font-size:12px">点击「+ 群组」或输入邀请码加入</p>';
 
   document.querySelectorAll('[data-ledger-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeLedgerId = btn.dataset.ledgerId;
       statusFilter = 'all';
-      localStore.saveState(state);
+      if (!cloudUser) localStore.saveState(state);
       render();
     });
   });
+}
+
+function renderEmptyCloudMain() {
+  $('#hero-group-title').innerHTML = '🐱 欢迎来到 Splitmeow 云端账本';
+  $('#stat-my-label').textContent = '当前净额';
+  $('#stat-my-balance').textContent = '$0.00';
+  $('#stat-unsettled-count').textContent = '0 笔';
+  $('#stat-settled-count').textContent = '0 笔';
+  $('#quick-settle-all-btn').style.display = 'none';
+  $('#copy-invite-btn').style.display = 'none';
+  $('#export-csv-btn').style.display = 'none';
+  $('#add-expense-btn').style.display = 'none';
+  $('#perspective-pills').innerHTML = '<span class="text-muted" style="font-size:12px">登录成功！现在可以创建第一个 1 对 1 好友账本或多人小组，或点击左上角「邀请码加入」加入朋友的账本。</span>';
+  $('#tab-content').innerHTML = `
+    <div style="text-align:center;padding:32px 12px;display:grid;gap:12px;justify-items:center">
+      <div style="font-size:32px">🐱</div>
+      <div style="font-weight:700;font-size:16px">你的云端账本还是空的</div>
+      <p class="text-muted" style="max-width:380px;margin:0;font-size:13px">
+        新建 1 对 1 好友账本或群组后，点击「复制邀请链接」发给朋友，对方登录即可实时同步记账！
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+        <button id="empty-new-friend" class="btn btn-primary">+ 新建 1 对 1 好友</button>
+        <button id="empty-new-group" class="btn btn-secondary">+ 新建多人小组</button>
+        <button id="empty-join-code" class="btn btn-secondary">用邀请码加入朋友账本</button>
+      </div>
+    </div>
+  `;
+  $('#empty-new-friend')?.addEventListener('click', () => $('#friend-modal').classList.remove('hidden'));
+  $('#empty-new-group')?.addEventListener('click', () => $('#group-modal').classList.remove('hidden'));
+  $('#empty-join-code')?.addEventListener('click', () => $('#join-modal').classList.remove('hidden'));
 }
 
 function renderHero(ledger, balances, transfers) {
@@ -144,6 +200,10 @@ function renderHero(ledger, balances, transfers) {
   $('#hero-group-title').innerHTML = `<span>${esc(ledger.icon)}</span> ${esc(ledger.name)} <span class="badge badge-neutral">${typeTag}</span>`;
   $('#stat-unsettled-count').textContent = `${unsettled.length} 笔`;
   $('#stat-settled-count').textContent = `${settled.length} 笔`;
+
+  $('#copy-invite-btn').style.display = 'inline-flex';
+  $('#export-csv-btn').style.display = 'inline-flex';
+  $('#add-expense-btn').style.display = 'inline-flex';
 
   const myEl = $('#stat-my-balance');
   myEl.textContent = formatCents(myBal, ledger.currency, { showSign: true });
@@ -171,7 +231,7 @@ function renderHero(ledger, balances, transfers) {
   $('#perspective-pills').querySelectorAll('[data-user-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeUserId = btn.dataset.userId;
-      localStore.saveState(state);
+      if (!cloudUser) localStore.saveState(state);
       render();
     });
   });
@@ -334,7 +394,8 @@ function renderBalancesTab(ledger, balances, transfers) {
     transfers.length === 0
       ? `<div class="transfer-card"><span>🎉 当前所有账目已全部结清，无需转账！</span></div>`
       : transfers
-          .map((t, idx) => `
+          .map(
+            (t, idx) => `
               <div class="transfer-card">
                 <div>
                   <strong>${esc(memberMap[t.from]?.name || t.from)}</strong> → <strong>${esc(memberMap[t.to]?.name || t.to)}</strong>
@@ -345,7 +406,8 @@ function renderBalancesTab(ledger, balances, transfers) {
                   <button class="btn btn-primary btn-sm" data-settle-idx="${idx}">一键结清</button>
                 </div>
               </div>
-            `)
+            `
+          )
           .join('');
 
   const membersHtml = ledger.members
@@ -399,7 +461,7 @@ function renderBalancesTab(ledger, balances, transfers) {
   `;
 
   $('#copy-settlement-btn').addEventListener('click', () => {
-    const lines = [`【${ledger.name}】结算清单`];
+    const lines = [`【${ledger.name}】Splitmeow 结算清单`];
     if (transfers.length === 0) lines.push('全部已结清！');
     else transfers.forEach((t) => lines.push(`• ${memberMap[t.from]?.name} → ${memberMap[t.to]?.name}：${formatCents(t.amountCents, ledger.currency)}`));
     navigator.clipboard?.writeText(lines.join('\n')).then(
@@ -462,12 +524,18 @@ function renderActivityTab(ledger) {
 }
 
 function render() {
-  const ledger = getActiveLedger();
-  const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
-  const transfers = simplifyDebts(balances);
-
+  renderAuthControls();
   renderOverallBar();
   renderSidebar();
+
+  const ledger = getActiveLedger();
+  if (!ledger) {
+    renderEmptyCloudMain();
+    return;
+  }
+
+  const balances = calculateNetBalances(ledger.members, ledger.expenses, ledger.settlements);
+  const transfers = simplifyDebts(balances);
   renderHero(ledger, balances, transfers);
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -481,6 +549,7 @@ function render() {
 
 function openSettleModal(transfer) {
   const ledger = getActiveLedger();
+  if (!ledger) return;
   const mMap = Object.fromEntries(ledger.members.map((m) => [m.id, m.name]));
   pendingTransfer = transfer;
   $('#settle-modal-desc').innerHTML = `<strong>${esc(mMap[transfer.from])}</strong> 向 <strong>${esc(mMap[transfer.to])}</strong> 还款（全额结清后，未结清账单将自动标记为已结清）：`;
@@ -490,6 +559,7 @@ function openSettleModal(transfer) {
 
 function openExpenseModal(expenseId = null) {
   const ledger = getActiveLedger();
+  if (!ledger) return showToast('请先创建一个好友或群组账本');
   const uid = getCurrentUserIdForLedger(ledger);
   editingExpenseId = expenseId;
   const existing = expenseId ? ledger.expenses.find((e) => e.id === expenseId) : null;
@@ -504,7 +574,7 @@ function openExpenseModal(expenseId = null) {
   $('#exp-date').value = existing ? existing.date : new Date().toISOString().slice(0, 10);
   $('#exp-category').value = existing ? existing.category : 'food';
   $('#exp-notes').value = existing ? existing.notes || '' : '';
-  $('#exp-split-mode').value = existing ? (existing.splitMode === 'full' ? 'full' : existing.splitMode) : 'equal';
+  $('#exp-split-mode').value = existing ? existing.splitMode : 'equal';
 
   const presetWrap = $('#direct-preset-wrap');
   if (ledger.type === 'direct' && ledger.members.length === 2) {
@@ -565,6 +635,7 @@ function renderSplitInputs(ledger, existing = null) {
 function handleSaveExpense(ev) {
   ev.preventDefault();
   const ledger = getActiveLedger();
+  if (!ledger) return;
   const uid = getCurrentUserIdForLedger(ledger);
   const title = $('#exp-title').value.trim();
   const amountCents = toCents($('#exp-amount').value);
@@ -655,6 +726,7 @@ function handleSaveExpense(ev) {
 
 function softDeleteExpense(id) {
   const ledger = getActiveLedger();
+  if (!ledger) return;
   const exp = ledger.expenses.find((e) => e.id === id);
   if (!exp) return;
   exp.deletedAt = new Date().toISOString();
@@ -667,41 +739,49 @@ function softDeleteExpense(id) {
   persistLedger(ledger);
 }
 
-async function initCloudIfConfigured() {
-  const cfg = getSavedFirebaseConfig();
-  const badge = $('#cloud-status-badge');
-  if (!cfg) {
-    badge.textContent = '本地模式 ($0)';
-    return;
+async function tryHandlePendingInvite(user) {
+  if (!pendingInviteCode || !cloudAdapter || !user) return;
+  const code = pendingInviteCode;
+  pendingInviteCode = '';
+  try {
+    const joinedId = await cloudAdapter.joinByInviteCode(code, user);
+    state.activeLedgerId = joinedId;
+    window.history.replaceState({}, '', window.location.pathname);
+    showToast('已通过邀请链接加入账本！');
+  } catch (err) {
+    showToast(`加入账本失败：${err.message}`);
   }
+}
+
+async function initCloud() {
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg) return;
   try {
     cloudAdapter = new FirebaseSparkAdapter(cfg);
     await cloudAdapter.init();
-    badge.textContent = 'Spark 云端待登录';
-    cloudAdapter.onAuthChange((user) => {
+    cloudAdapter.onAuthChange(async (user) => {
       cloudUser = user;
       if (user) {
-        badge.textContent = `已同步 · ${user.displayName || user.email}`;
+        state.activeUserId = user.uid;
+        await tryHandlePendingInvite(user);
         cloudAdapter.subscribeLedgers(
           user.uid,
           (remoteLedgers) => {
-            if (remoteLedgers.length > 0) {
-              state.ledgers = remoteLedgers;
-              if (!state.ledgers.some((l) => l.id === state.activeLedgerId)) {
-                state.activeLedgerId = state.ledgers[0].id;
-              }
-              render();
+            state.ledgers = remoteLedgers;
+            if (!state.ledgers.some((l) => l.id === state.activeLedgerId)) {
+              state.activeLedgerId = state.ledgers[0]?.id || null;
             }
+            render();
           },
-          (err) => showToast(`云端订阅错误：${err.message}`)
+          (err) => showToast(`云端读取受限：${err.message}`)
         );
       } else {
-        badge.textContent = 'Spark 云端（未登录）';
+        state = await localStore.loadState();
+        render();
       }
     });
   } catch (err) {
-    badge.textContent = '云端配置有误';
-    showToast(err.message);
+    showToast(`云端初始化失败：${err.message}`);
   }
 }
 
@@ -713,6 +793,50 @@ async function init() {
       activeTab = btn.dataset.tab;
       render();
     });
+  });
+
+  $('#google-auth-btn').addEventListener('click', async () => {
+    if (!cloudAdapter) return showToast('云端尚未就绪，请刷新重试');
+    try {
+      if (cloudUser) {
+        await cloudAdapter.signOut();
+        showToast('已退出登录，切回本地演示模式');
+      } else {
+        await cloudAdapter.signInWithGoogle();
+        showToast('Google 登录成功，已开启实时同步！');
+      }
+    } catch (err) {
+      showToast(`登录失败：${err.message}`);
+    }
+  });
+
+  $('#join-code-btn').addEventListener('click', () => $('#join-modal').classList.remove('hidden'));
+  $('#close-join-modal').addEventListener('click', () => $('#join-modal').classList.add('hidden'));
+  $('#join-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!cloudAdapter || !cloudUser) return showToast('请先用 Google 登录');
+    const code = $('#join-code-input').value.trim();
+    try {
+      const ledgerId = await cloudAdapter.joinByInviteCode(code, cloudUser);
+      state.activeLedgerId = ledgerId;
+      $('#join-modal').classList.add('hidden');
+      $('#join-form').reset();
+      showToast('已成功加入朋友账本！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('#copy-invite-btn').addEventListener('click', () => {
+    const ledger = getActiveLedger();
+    if (!ledger) return;
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const url = `${baseUrl}?join=${encodeURIComponent(ledger.inviteCode)}`;
+    const text = `来 Splitmeow 一起记账吧！「${ledger.name}」\n点击链接并用 Google 登录加入：${url}\n（或输入邀请码：${ledger.inviteCode}）`;
+    navigator.clipboard?.writeText(text).then(
+      () => showToast(`已复制邀请链接（邀请码：${ledger.inviteCode}）`),
+      () => showToast(`邀请码：${ledger.inviteCode}`)
+    );
   });
 
   $('#add-expense-btn').addEventListener('click', () => openExpenseModal(null));
@@ -754,16 +878,20 @@ async function init() {
     const currency = $('#new-friend-currency').value;
     if (!name) return showToast('请输入朋友昵称');
     const myId = cloudUser ? cloudUser.uid : 'u_me';
+    const myName = cloudUser?.displayName || '我';
     const newLedger = {
-      id: `dir_${Date.now()}`,
+      id: generateSecureId('dir'),
       type: 'direct',
       name,
       icon: '👤',
       currency,
-      inviteCode: `DM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      inviteCode: generateInviteCode('DM'),
+      createdBy: myId,
+      createdAt: new Date().toISOString(),
       memberUids: [myId],
+      joinProofs: {},
       members: [
-        { id: myId, name: cloudUser?.displayName || '我', color: '#0f766e' },
+        { id: myId, name: myName, color: '#0f766e' },
         { id: `u_${Date.now()}`, name, color: PALETTE[state.ledgers.length % PALETTE.length] },
       ],
       expenses: [],
@@ -791,13 +919,16 @@ async function init() {
     const myName = cloudUser?.displayName || '我';
     const uniqueNames = [...new Set([myName, ...rawMembers])];
     const newLedger = {
-      id: `grp_${Date.now()}`,
+      id: generateSecureId('grp'),
       type: 'group',
       name,
       icon,
       currency,
-      inviteCode: `GP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      inviteCode: generateInviteCode('GP'),
+      createdBy: myId,
+      createdAt: new Date().toISOString(),
       memberUids: [myId],
+      joinProofs: {},
       members: uniqueNames.map((n, idx) => ({
         id: idx === 0 ? myId : `u_${Date.now()}_${idx}`,
         name: n,
@@ -817,6 +948,7 @@ async function init() {
 
   $('#export-csv-btn').addEventListener('click', () => {
     const ledger = getActiveLedger();
+    if (!ledger) return;
     const csv = exportLedgerToCsv(ledger);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -828,33 +960,6 @@ async function init() {
     showToast('CSV 已导出（含结清状态）');
   });
 
-  $('#cloud-setup-btn').addEventListener('click', () => {
-    const existing = getSavedFirebaseConfig();
-    $('#fb-config-input').value = existing ? JSON.stringify(existing, null, 2) : '';
-    $('#cloud-modal').classList.remove('hidden');
-  });
-  $('#close-cloud-modal').addEventListener('click', () => $('#cloud-modal').classList.add('hidden'));
-  $('#save-cloud-config-btn').addEventListener('click', async () => {
-    try {
-      const parsed = JSON.parse($('#fb-config-input').value.trim());
-      saveFirebaseConfig(parsed);
-      await initCloudIfConfigured();
-      if (cloudAdapter) await cloudAdapter.signInWithGoogle();
-      $('#cloud-modal').classList.add('hidden');
-      showToast('已连接 Firebase Spark 免费云端！');
-    } catch (err) {
-      showToast(`配置失败：${err.message}`);
-    }
-  });
-  $('#clear-cloud-config-btn').addEventListener('click', () => {
-    clearFirebaseConfig();
-    cloudAdapter = null;
-    cloudUser = null;
-    $('#cloud-status-badge').textContent = '本地模式 ($0)';
-    $('#cloud-modal').classList.add('hidden');
-    showToast('已切换回本地模式');
-  });
-
   $('#pwa-guide-btn').addEventListener('click', () => $('#pwa-modal').classList.remove('hidden'));
   $('#close-pwa-modal').addEventListener('click', () => $('#pwa-modal').classList.add('hidden'));
 
@@ -862,8 +967,8 @@ async function init() {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
-  await initCloudIfConfigured();
   render();
+  await initCloud();
 }
 
 init();

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Splitmeow · 1对1与群组记账</title>
-  <meta name="description" content="免费、不绑卡、支持添加到 iPhone 主屏幕的 1 对 1 与群组朋友分账应用" />
+  <meta name="description" content="免费、安全、支持添加到 iPhone 主屏幕的 1 对 1 与群组朋友分账应用" />
   <meta name="theme-color" content="#0f766e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -23,12 +23,13 @@
             <img src="./icons/icon.svg" alt="Splitmeow Logo" class="brand-logo" />
             <div>
               <h1>Splitmeow</h1>
-              <p id="cloud-status-badge" class="brand-sub">本地模式 ($0)</p>
+              <p id="cloud-status-badge" class="brand-sub">未登录（本地演示模式）</p>
             </div>
           </div>
         </div>
-        <div style="display:flex;gap:6px;margin-top:12px">
-          <button id="cloud-setup-btn" class="btn btn-secondary btn-sm" style="flex:1">云端同步设置</button>
+        <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap">
+          <button id="google-auth-btn" class="btn btn-primary btn-sm" style="flex:1">Google 登录同步</button>
+          <button id="join-code-btn" class="btn btn-secondary btn-sm" style="display:none">邀请码加入</button>
           <button id="pwa-guide-btn" class="btn btn-secondary btn-sm">iPhone 安装</button>
         </div>
       </div>
@@ -73,6 +74,7 @@
         <div class="hero-top">
           <h2 id="hero-group-title" class="hero-title">加载中...</h2>
           <div class="hero-actions">
+            <button id="copy-invite-btn" class="btn btn-secondary">复制邀请链接</button>
             <button id="quick-settle-all-btn" class="btn btn-secondary">一键结清</button>
             <button id="export-csv-btn" class="btn btn-secondary">导出 CSV</button>
             <button id="add-expense-btn" class="btn btn-primary">+ 记一笔</button>
@@ -136,7 +138,7 @@
           </div>
         </div>
         <div id="direct-preset-wrap" style="display:none">
-          <label class="field-label" for="direct-preset">1 对 1 快捷分账模板（Splitwise 风格）</label>
+          <label class="field-label" for="direct-preset">1 对 1 快捷分账模板</label>
           <select id="direct-preset" class="select"></select>
         </div>
         <div class="form-row-2">
@@ -193,6 +195,23 @@
           <input id="settle-modal-amount" class="input" type="number" step="0.01" min="0.01" required />
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">确认已结清</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Join by Invite Code Modal -->
+  <div id="join-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0">通过邀请码加入朋友账本</h3>
+        <button id="close-join-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <form id="join-form" class="form-grid">
+        <div>
+          <label class="field-label" for="join-code-input">粘贴朋友分享的邀请码</label>
+          <input id="join-code-input" class="input" required placeholder="例如：GP-A8K9X2M4P1" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:11px">加入并同步</button>
       </form>
     </div>
   </div>
@@ -263,26 +282,6 @@
     </div>
   </div>
 
-  <!-- Path 1 Firebase Spark Cloud Setup Modal -->
-  <div id="cloud-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <h3 style="margin:0">路径 1：连接 Firebase Spark 免费云端（$0 不绑卡）</h3>
-        <button id="close-cloud-modal" class="btn btn-secondary btn-sm">关闭</button>
-      </div>
-      <ol style="padding-left:18px;margin:12px 0;font-size:13px;display:grid;gap:6px">
-        <li>打开 <strong>console.firebase.google.com</strong> 创建免费 Spark 项目（<strong>不升级 Blaze，不填信用卡</strong>）。</li>
-        <li>开启 <strong>Authentication → Google 登录</strong> 与 <strong>Cloud Firestore</strong>，并把仓库里的 <code>firestore.rules</code> 粘贴到 Firestore Rules 中发布。</li>
-        <li>在「项目设置 → 您的应用 → Web」复制 <code>firebaseConfig</code> JSON 粘贴到下方：</li>
-      </ol>
-      <textarea id="fb-config-input" class="input" rows="6" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button id="save-cloud-config-btn" class="btn btn-primary" style="flex:1">保存并 Google 登录</button>
-        <button id="clear-cloud-config-btn" class="btn btn-secondary">切回本地模式</button>
-      </div>
-    </div>
-  </div>
-
   <!-- iOS PWA Guide Modal -->
   <div id="pwa-modal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -291,10 +290,10 @@
         <button id="close-pwa-modal" class="btn btn-secondary btn-sm">关闭</button>
       </div>
       <ol style="padding-left:20px;margin:14px 0;display:grid;gap:8px;font-size:14px">
-        <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开部署后的网址。</li>
+        <li>用 iPhone 的 <strong>Safari 浏览器</strong> 打开 <code>https://helenzzm.github.io/splitmeow/</code>。</li>
         <li>点击底部工具栏中间的 <strong>「分享」按钮（方框向上箭头）</strong>。</li>
         <li>向下滑动，点击 <strong>「添加到主屏幕」</strong> → 点击右上角 <strong>「添加」</strong>。</li>
-        <li>此后从桌面图标打开即为全屏独立 App 体验，无需每年 $99 苹果开发者费用。</li>
+        <li>此后从桌面猫咪图标打开即为全屏独立 App 体验，无需每年 $99 苹果开发者费用。</li>
       </ol>
     </div>
   </div>
