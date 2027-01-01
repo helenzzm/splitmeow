@@ -49,15 +49,26 @@ export function buildPairId(uidA, uidB) {
   return [String(uidA), String(uidB)].sort().join('_');
 }
 
+export function resolveAuthDomain() {
+  const host = globalThis.location?.hostname || '';
+  if (host === 'splitmeow.web.app' || host === 'splitmeow.firebaseapp.com') {
+    return host;
+  }
+  return 'splitmeow.firebaseapp.com';
+}
+
 export function getSavedFirebaseConfig() {
+  const authDomain = resolveAuthDomain();
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
     if (raw) {
       const cfg = JSON.parse(raw);
-      if (cfg && cfg.apiKey && cfg.authDomain && cfg.projectId) return cfg;
+      if (cfg && cfg.apiKey && cfg.authDomain && cfg.projectId) {
+        return { ...cfg, authDomain };
+      }
     }
   } catch {}
-  return DEFAULT_FIREBASE_CONFIG;
+  return { ...DEFAULT_FIREBASE_CONFIG, authDomain };
 }
 
 function buildErrorInfo(err, operationType, path, auth) {
@@ -97,6 +108,7 @@ export class FirebaseSparkAdapter {
     this.app = fbApp.getApps().length ? fbApp.getApp() : fbApp.initializeApp(this.config);
     this.auth = fbAuth.getAuth(this.app);
     this.db = fbStore.getFirestore(this.app);
+    await fbAuth.getRedirectResult(this.auth).catch(() => {});
   }
 
   clearSubscriptions() {
@@ -110,10 +122,39 @@ export class FirebaseSparkAdapter {
     return this.fbAuth.onAuthStateChanged(this.auth, cb);
   }
 
-  async signInWithGoogle() {
+  async signInWithGoogle({ selectAccount = false } = {}) {
     const provider = new this.fbAuth.GoogleAuthProvider();
-    const res = await this.fbAuth.signInWithPopup(this.auth, provider);
-    return res.user;
+    if (selectAccount) {
+      provider.setCustomParameters({ prompt: 'select_account' });
+    }
+    const host = globalThis.location?.hostname || '';
+    const isSameOriginAuth = host === this.config.authDomain;
+    const isIosStandalone =
+      globalThis.navigator?.standalone === true
+      || (globalThis.matchMedia?.('(display-mode: standalone)').matches
+        && /iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgent || ''));
+
+    if (isSameOriginAuth && isIosStandalone) {
+      await this.fbAuth.signInWithRedirect(this.auth, provider);
+      return null;
+    }
+
+    try {
+      const res = await this.fbAuth.signInWithPopup(this.auth, provider);
+      return res.user;
+    } catch (err) {
+      const code = err?.code || '';
+      if (
+        isSameOriginAuth
+        && (code === 'auth/popup-blocked'
+          || code === 'auth/operation-not-supported-in-this-environment'
+          || code === 'auth/cancelled-popup-request')
+      ) {
+        await this.fbAuth.signInWithRedirect(this.auth, provider);
+        return null;
+      }
+      throw err;
+    }
   }
 
   async signOut() {

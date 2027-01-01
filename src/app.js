@@ -1488,7 +1488,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=9')
+      .register('./sw.js?v=10')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});

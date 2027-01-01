@@ -192,16 +192,21 @@ function updateView(user) {
   loadStats();
 }
 
-async function handleSignIn() {
+async function handleSignIn(options = {}) {
   if (!cloudAdapter) return showToast('服务尚未就绪，请刷新重试');
   try {
-    await cloudAdapter.signInWithGoogle();
+    await cloudAdapter.signInWithGoogle(options);
   } catch (err) {
     showToast(`登录失败：${err.message}`);
   }
 }
 
 async function init() {
+  if (window.location.hostname === 'helenzzm.github.io') {
+    window.location.replace('https://splitmeow.web.app/admin.html');
+    return;
+  }
+
   const cfg = getSavedFirebaseConfig();
   cloudAdapter = new FirebaseSparkAdapter(cfg);
   try {
@@ -211,7 +216,7 @@ async function init() {
     return;
   }
 
-  $('#gate-login-btn').addEventListener('click', handleSignIn);
+  $('#gate-login-btn').addEventListener('click', () => handleSignIn());
   $('#admin-auth-btn').addEventListener('click', async () => {
     if (currentUser) {
       await cloudAdapter.signOut();
@@ -222,7 +227,7 @@ async function init() {
   });
   $('#switch-account-btn').addEventListener('click', async () => {
     await cloudAdapter.signOut();
-    await handleSignIn();
+    await handleSignIn({ selectAccount: true });
   });
   $('#admin-refresh-btn').addEventListener('click', async () => {
     await loadStats();
