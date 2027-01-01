@@ -122,7 +122,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/friendInvites/$(proofId))
         && get(/databases/$(database)/documents/friendInvites/$(proofId)).data.fromUid in uids
         && get(/databases/$(database)/documents/friendInvites/$(proofId)).data.fromUid != request.auth.uid
-        && get(/databases/$(database)/documents/friendInvites/$(proofId)).data.usedBy == request.auth.uid;
+        && (
+          get(/databases/$(database)/documents/friendInvites/$(proofId)).data.get('reusable', false) == true
+          || get(/databases/$(database)/documents/friendInvites/$(proofId)).data.usedBy == request.auth.uid
+        );
     }
 
     function isSelfJoinUpdate(ledgerId) {
@@ -253,7 +256,7 @@ service cloud.firestore {
         && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
 
-    // One-time friend invite links for unregistered friends
+    // Reusable friend invite links (revocable anytime by owner; legacy single-use also supported)
     match /friendInvites/{inviteCode} {
       allow get: if isSignedIn();
       allow list: if isSignedIn() && resource.data.fromUid == request.auth.uid;
@@ -261,16 +264,17 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && inviteCode.size() >= 8 && inviteCode.size() <= 32
         && request.resource.data.keys().hasAll([
-          'code', 'fromUid', 'fromName', 'currency', 'usedBy', 'createdAt', 'updatedAt'
+          'code', 'fromUid', 'fromName', 'currency', 'reusable', 'usedBy', 'createdAt', 'updatedAt'
         ])
         && request.resource.data.keys().hasOnly([
-          'code', 'fromUid', 'fromName', 'currency', 'usedBy', 'createdAt', 'updatedAt'
+          'code', 'fromUid', 'fromName', 'currency', 'reusable', 'usedBy', 'createdAt', 'updatedAt'
         ])
         && request.resource.data.code == inviteCode
         && request.resource.data.fromUid == request.auth.uid
         && request.resource.data.fromName is string
         && request.resource.data.fromName.size() > 0 && request.resource.data.fromName.size() <= 80
         && request.resource.data.currency is string && request.resource.data.currency.size() == 3
+        && request.resource.data.reusable == true
         && request.resource.data.usedBy == ''
         && request.resource.data.createdAt is string
         && request.resource.data.createdAt.size() > 0 && request.resource.data.createdAt.size() <= 64
@@ -278,6 +282,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt.size() > 0 && request.resource.data.updatedAt.size() <= 64;
 
       allow update: if isSignedIn()
+        && resource.data.get('reusable', false) == false
         && resource.data.usedBy == ''
         && resource.data.fromUid != request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'updatedAt'])

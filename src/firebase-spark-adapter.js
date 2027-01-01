@@ -257,7 +257,7 @@ export class FirebaseSparkAdapter {
         this.fbStore.where('fromUid', '==', uid)
       ),
       'friendInvites',
-      (rows) => onSentFriendInvites?.(rows.filter((r) => !r.usedBy))
+      (rows) => onSentFriendInvites?.(rows.filter((r) => r.reusable === true || !r.usedBy))
     );
 
     listen(
@@ -408,7 +408,7 @@ export class FirebaseSparkAdapter {
   }
 
   /**
-   * Create a one-time invite link for a friend who hasn't registered on Splitmeow yet.
+   * Create a reusable personal friend invite link revocable anytime by owner.
    */
   async createFriendInviteLink(currentUser, currency = 'USD') {
     const code = generateInviteCode('FR');
@@ -418,6 +418,7 @@ export class FirebaseSparkAdapter {
       fromUid: currentUser.uid,
       fromName: cleanDisplayName(currentUser),
       currency: currency || 'USD',
+      reusable: true,
       usedBy: '',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -430,8 +431,8 @@ export class FirebaseSparkAdapter {
   }
 
   /**
-   * Claim a one-time friend invite link: marks invite used, creates mutual friendship,
-   * and creates the real 2-account 1-on-1 direct ledger immediately.
+   * Claim a friend invite link (reusable or legacy single-use):
+   * creates mutual friendship and the real 2-account 1-on-1 direct ledger immediately.
    */
   async claimFriendInvite(code, currentUser) {
     const cleanCode = String(code || '').trim().toUpperCase();
@@ -440,8 +441,11 @@ export class FirebaseSparkAdapter {
     if (!invSnap.exists()) throw new Error('好友邀请链接无效或已撤销');
 
     const inv = invSnap.data();
+    const isReusable = inv.reusable === true;
     if (inv.fromUid === currentUser.uid) throw new Error('这是你自己发出的好友邀请链接');
-    if (inv.usedBy && inv.usedBy !== currentUser.uid) throw new Error('该好友邀请链接已被使用');
+    if (!isReusable && inv.usedBy && inv.usedBy !== currentUser.uid) {
+      throw new Error('该好友邀请链接已被使用');
+    }
 
     const pairId = buildPairId(inv.fromUid, currentUser.uid);
     const friendshipRef = this.fbStore.doc(this.db, 'friendships', pairId);
@@ -461,7 +465,7 @@ export class FirebaseSparkAdapter {
     };
     const members = uids.map((id) => memberMap[id]);
 
-    if (!inv.usedBy) {
+    if (!isReusable && !inv.usedBy) {
       await this.fbStore.updateDoc(invRef, { usedBy: currentUser.uid, updatedAt: nowIso });
     }
 

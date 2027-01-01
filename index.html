@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=12" />
+  <link rel="stylesheet" href="./src/styles.css?v=13" />
 </head>
 <body>
   <div class="app-container">
@@ -320,9 +320,9 @@
       </div>
 
       <div style="margin-top:14px;padding:14px;border-radius:14px;background:var(--surface-subtle);display:grid;gap:10px">
-        <div style="font-size:15px;font-weight:600">生成好友邀请链接发给对方</div>
+        <div style="font-size:15px;font-weight:600">生成个人好友邀请链接</div>
         <p style="margin:0;font-size:13px;color:var(--text-muted)">
-          不需要先知道对方邮箱。朋友点开链接并用 Google 登录后，会自动成为你的好友并建立 1 对 1 账本。
+          同一条链接可以发给多位朋友重复使用，随时可一键撤销。朋友点开并用 Google 登录后，会自动与你成为好友并开通 1 对 1 账本。
         </p>
         <div>
           <label class="field-label" for="quick-invite-currency">默认币种</label>
@@ -338,9 +338,10 @@
         <button id="quick-create-invite-btn" type="button" class="btn btn-primary" style="width:100%;padding:12px">生成并复制邀请链接</button>
         <div id="quick-invite-result" class="hidden" style="display:grid;gap:8px;margin-top:2px">
           <input id="quick-invite-url-input" class="input" readonly style="font-size:12px" />
-          <div style="display:flex;gap:8px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button id="quick-copy-again-btn" type="button" class="btn btn-secondary btn-sm" style="flex:1">复制链接</button>
             <button id="quick-share-btn" type="button" class="btn btn-primary btn-sm hidden" style="flex:1">转发给朋友</button>
+            <button id="quick-revoke-invite-btn" type="button" class="btn btn-danger btn-sm">撤销</button>
           </div>
         </div>
       </div>
@@ -398,9 +399,9 @@
         <div id="friend-unregistered-note" class="hidden" style="font-size:13px;font-weight:600;color:var(--warning)">该邮箱尚未登录过 Splitmeow，请直接发邀请链接给对方</div>
         <div style="font-size:14px;font-weight:600">方式二：跳过邮箱，直接生成邀请链接</div>
         <p style="margin:0;font-size:13px;color:var(--text-muted)">
-          把链接发给微信或短信里的朋友，对方用 Google 登录后就会自动成为你的好友。
+          同一条链接可发给多位微信或短信里的朋友重复使用，随时可以撤销，对方用 Google 登录后自动成为你的好友。
         </p>
-        <button id="create-friend-invite-btn" type="button" class="btn btn-secondary" style="width:100%;padding:10px">生成并复制好友邀请链接</button>
+        <button id="create-friend-invite-btn" type="button" class="btn btn-secondary" style="width:100%;padding:10px">复制个人好友邀请链接</button>
       </div>
     </div>
   </div>
@@ -474,6 +475,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=12"></script>
+  <script type="module" src="./src/app.js?v=13"></script>
 </body>
 </html>

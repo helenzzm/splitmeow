@@ -337,8 +337,8 @@ function renderFriendRequestsUI() {
         (inv) => `
         <div class="request-row">
           <div>
-            <div style="font-weight:600;font-size:13px">待领取好友邀请 · ${esc(inv.code)}</div>
-            <div class="text-muted" style="font-size:12px">发给未注册朋友，登录后自动绑定</div>
+            <div style="font-weight:600;font-size:13px">${inv.reusable ? '个人好友邀请链接' : '待领取好友邀请'} · ${esc(inv.code)}</div>
+            <div class="text-muted" style="font-size:12px">${inv.reusable ? '可发给多位朋友重复使用，随时可撤销' : '发给未注册朋友，登录后自动绑定'}</div>
           </div>
           <div class="request-actions">
             <button class="btn btn-secondary btn-sm" data-copy-finv="${esc(inv.code)}">复制链接</button>
@@ -350,7 +350,7 @@ function renderFriendRequestsUI() {
       .join('');
 
     outBox.innerHTML = `
-      <div class="group-section-title" style="margin:0">待确认的好友邀请</div>
+      <div class="group-section-title" style="margin:0">我的好友邀请</div>
       ${outReqHtml}
       ${invHtml}
     `;
@@ -1316,8 +1316,26 @@ async function init() {
   });
 
   let lastQuickInviteUrl = '';
+  let lastQuickInviteCode = '';
+  function showQuickInviteLink(code) {
+    const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
+    lastQuickInviteCode = code;
+    lastQuickInviteUrl = url;
+    $('#quick-invite-url-input').value = url;
+    $('#quick-invite-result').classList.remove('hidden');
+    $('#quick-share-btn').classList.toggle('hidden', typeof navigator.share !== 'function');
+    $('#quick-create-invite-btn').textContent = '生成新的邀请链接';
+  }
   $('#join-code-btn').addEventListener('click', () => {
-    $('#quick-invite-result').classList.add('hidden');
+    const activeReusable = sentFriendInvites.find((inv) => inv.reusable === true);
+    if (activeReusable) {
+      showQuickInviteLink(activeReusable.code);
+    } else {
+      lastQuickInviteCode = '';
+      lastQuickInviteUrl = '';
+      $('#quick-invite-result').classList.add('hidden');
+      $('#quick-create-invite-btn').textContent = '生成并复制邀请链接';
+    }
     $('#join-modal').classList.remove('hidden');
   });
   $('#close-join-modal').addEventListener('click', () => $('#join-modal').classList.add('hidden'));
@@ -1326,13 +1344,9 @@ async function init() {
     const currency = $('#quick-invite-currency').value;
     try {
       const code = await cloudAdapter.createFriendInviteLink(cloudUser, currency);
-      const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
-      lastQuickInviteUrl = url;
-      $('#quick-invite-url-input').value = url;
-      $('#quick-invite-result').classList.remove('hidden');
-      $('#quick-share-btn').classList.toggle('hidden', typeof navigator.share !== 'function');
-      await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${url}`).catch(() => {});
-      showToast('已生成并复制好友邀请链接');
+      showQuickInviteLink(code);
+      await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${lastQuickInviteUrl}`).catch(() => {});
+      showToast('已生成并复制可重复使用的邀请链接');
     } catch (err) {
       showToast(err.message);
     }
@@ -1351,6 +1365,19 @@ async function init() {
         url: lastQuickInviteUrl,
       });
     } catch {}
+  });
+  $('#quick-revoke-invite-btn').addEventListener('click', async () => {
+    if (!cloudAdapter || !lastQuickInviteCode) return;
+    try {
+      await cloudAdapter.revokeFriendInvite(lastQuickInviteCode);
+      lastQuickInviteCode = '';
+      lastQuickInviteUrl = '';
+      $('#quick-invite-result').classList.add('hidden');
+      $('#quick-create-invite-btn').textContent = '生成并复制邀请链接';
+      showToast('已撤销该邀请链接');
+    } catch (err) {
+      showToast(err.message);
+    }
   });
   $('#join-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1446,11 +1473,12 @@ async function init() {
     if (!cloudAdapter || !cloudUser) return;
     const currency = $('#new-friend-currency').value;
     try {
-      const code = await cloudAdapter.createFriendInviteLink(cloudUser, currency);
+      const existing = sentFriendInvites.find((inv) => inv.reusable === true);
+      const code = existing ? existing.code : await cloudAdapter.createFriendInviteLink(cloudUser, currency);
       const url = `${baseAppUrl()}?friend=${encodeURIComponent(code)}`;
       await navigator.clipboard?.writeText(`来 Splitmeow 加我好友一起记账：${url}`).catch(() => {});
       $('#friend-modal').classList.add('hidden');
-      showToast('已生成并复制好友邀请链接');
+      showToast('已复制可重复使用的好友邀请链接');
     } catch (err) {
       showToast(err.message);
     }
@@ -1532,7 +1560,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=12')
+      .register('./sw.js?v=13')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
