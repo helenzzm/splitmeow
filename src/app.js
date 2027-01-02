@@ -790,7 +790,47 @@ function renderGroupMemberChips(container, ledger, { showHeader = true } = {}) {
   });
 }
 
+const SPLIT_MODE_LABELS = {
+  equal: '平均分',
+  shares: '按整数份数',
+  exact: '按具体金额',
+  percent: '按百分比',
+  full: '单人承担全额',
+};
+
 function renderExpenseCard(ledger, exp, memberMap, uid) {
+  const cat = CATEGORY_META[exp.category] || CATEGORY_META.other;
+  const delta = getUserExpenseDelta(exp, uid);
+  const isSettled = Boolean(exp.settledAt);
+  const shortDate = String(exp.date || '').slice(5, 10);
+  const amtText =
+    isSettled
+      ? formatCents(exp.amountCents, ledger.currency)
+      : delta > 0
+      ? formatCents(delta, ledger.currency, { showSign: true })
+      : delta < 0
+      ? formatCents(delta, ledger.currency)
+      : formatCents(exp.amountCents, ledger.currency);
+  const amtClass = isSettled ? 'text-muted' : delta > 0 ? 'text-pos' : delta < 0 ? 'text-neg' : 'text-muted';
+
+  return `
+    <button type="button" class="expense-line-row ${isSettled ? 'is-settled' : ''}" data-open-exp-detail="${esc(exp.id)}">
+      <span class="exp-mini-icon" style="color:${cat.tint};background:${cat.bg}">${cat.svg}</span>
+      <span class="exp-line-date">${esc(shortDate)}</span>
+      <span class="exp-line-title">${esc(exp.title)}</span>
+      <span class="exp-line-amt ${amtClass}">${amtText}</span>
+      ${CHEVRON_RIGHT_SVG}
+    </button>
+  `;
+}
+
+function openExpenseDetailModal(ledger, expId) {
+  if (!ledger) return;
+  const exp = ledger.expenses.find((e) => e.id === expId && !e.deletedAt);
+  if (!exp) return;
+
+  const uid = getCurrentUserIdForLedger(ledger);
+  const memberMap = Object.fromEntries(ledger.members.map((m) => [m.id, m]));
   const cat = CATEGORY_META[exp.category] || CATEGORY_META.other;
   const payer = memberMap[exp.paidBy]?.name || '未知';
   const delta = getUserExpenseDelta(exp, uid);
@@ -800,39 +840,126 @@ function renderExpenseCard(ledger, exp, memberMap, uid) {
       ? `应收 ${formatCents(delta, ledger.currency)}`
       : delta < 0
       ? `应付 ${formatCents(-delta, ledger.currency)}`
-      : '未参与';
+      : '未参与分摊';
   const deltaClass = isSettled ? 'text-muted' : delta > 0 ? 'text-pos' : delta < 0 ? 'text-neg' : 'text-muted';
   const statusBadge = isSettled
     ? `<span class="badge badge-settled">${CHECK_CIRCLE_SVG}已结清 · ${esc(exp.settledAt.slice(5, 10))}</span>`
-    : `<span class="badge badge-unsettled">未结清</span>`;
+    : '<span class="badge badge-unsettled">未结清</span>';
+  const splitModeLabel = SPLIT_MODE_LABELS[exp.splitMode] || '平均分';
 
-  return `
-    <div class="expense-row ${isSettled ? 'is-settled' : ''}">
-      <div class="cat-badge" style="color:${cat.tint};background:${cat.bg}">${cat.svg}</div>
-      <div class="expense-main">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="expense-title">${esc(exp.title)}</span>
-          ${statusBadge}
+  const splitRowsHtml = Object.entries(exp.splits || {})
+    .map(([memberId, cents]) => {
+      const mName = memberMap[memberId]?.name || '成员';
+      let extraBasis = '';
+      if (exp.splitMode === 'shares' && exp.shares?.[memberId] !== undefined) {
+        extraBasis = `${exp.shares[memberId]} 份 · `;
+      } else if (exp.splitMode === 'percent' && exp.percents?.[memberId] !== undefined) {
+        extraBasis = `${exp.percents[memberId]}% · `;
+      }
+      return `
+        <div class="exp-detail-split-row">
+          <span style="display:flex;align-items:center;gap:8px;min-width:0">
+            ${renderAvatarHtml(mName, memberId, 'ios-avatar-xs')}
+            <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(mName)}</span>
+          </span>
+          <span style="font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap">
+            <span class="text-muted" style="font-weight:500">${esc(extraBasis)}</span>${formatCents(cents, ledger.currency)}
+          </span>
         </div>
-        <div class="expense-sub">
-          ${esc(exp.date)} · ${esc(payer)} 付款 · ${Object.keys(exp.splits).length} 人分摊${exp.notes ? ` · ${esc(exp.notes)}` : ''}
-        </div>
+      `;
+    })
+    .join('');
+
+  $('#exp-detail-icon').innerHTML = `<span class="exp-mini-icon" style="color:${cat.tint};background:${cat.bg}">${cat.svg}</span>`;
+  $('#exp-detail-title').textContent = exp.title;
+  $('#exp-detail-body').innerHTML = `
+    <div class="exp-detail-hero">
+      <div>
+        <div class="text-muted" style="font-size:12px">账单总额</div>
+        <div class="exp-detail-amount">${formatCents(exp.amountCents, ledger.currency)}</div>
       </div>
-      <div class="expense-right">
-        <div class="expense-total">${formatCents(exp.amountCents, ledger.currency)}</div>
-        <div class="expense-delta ${deltaClass}">${deltaText}</div>
-        <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
-          ${
-            isSettled
-              ? `<button class="btn btn-secondary btn-sm" data-unsettle-exp="${esc(exp.id)}">撤回结清</button>`
-              : `<button class="btn btn-primary btn-sm" data-settle-exp="${esc(exp.id)}">标记已结清</button>`
-          }
-          <button class="btn btn-secondary btn-sm" data-edit-exp="${esc(exp.id)}">编辑</button>
-          <button class="btn btn-danger btn-sm" data-del-exp="${esc(exp.id)}">删除</button>
-        </div>
+      <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+        ${statusBadge}
+        <span class="${deltaClass}" style="font-size:13px;font-weight:600">${deltaText}</span>
       </div>
     </div>
+
+    <div class="exp-detail-meta">
+      <div class="exp-detail-meta-row">
+        <span class="exp-detail-meta-label">付款人</span>
+        <span class="exp-detail-meta-val">${esc(payer)}</span>
+      </div>
+      <div class="exp-detail-meta-row">
+        <span class="exp-detail-meta-label">消费日期</span>
+        <span class="exp-detail-meta-val">${esc(exp.date)}</span>
+      </div>
+      <div class="exp-detail-meta-row">
+        <span class="exp-detail-meta-label">分类</span>
+        <span class="exp-detail-meta-val">${esc(cat.label)}</span>
+      </div>
+      <div class="exp-detail-meta-row">
+        <span class="exp-detail-meta-label">分摊方式</span>
+        <span class="exp-detail-meta-val">${esc(splitModeLabel)} · ${Object.keys(exp.splits || {}).length} 人</span>
+      </div>
+      ${
+        exp.notes
+          ? `<div class="exp-detail-meta-row">
+              <span class="exp-detail-meta-label">备注</span>
+              <span class="exp-detail-meta-val">${esc(exp.notes)}</span>
+            </div>`
+          : ''
+      }
+    </div>
+
+    <div class="group-section-title" style="margin:14px 0 6px">每人分摊明细</div>
+    <div class="exp-detail-splits">${splitRowsHtml}</div>
+
+    <div class="exp-detail-actions">
+      ${
+        isSettled
+          ? `<button type="button" class="btn btn-secondary" style="flex:1" id="detail-unsettle-exp-btn">撤回结清</button>`
+          : `<button type="button" class="btn btn-primary" style="flex:1" id="detail-settle-exp-btn">标记已结清</button>`
+      }
+      <button type="button" class="btn btn-secondary" id="detail-edit-exp-btn">编辑</button>
+      <button type="button" class="btn btn-danger" id="detail-del-exp-btn">删除</button>
+    </div>
   `;
+
+  $('#detail-settle-exp-btn')?.addEventListener('click', () => {
+    settleSingleExpense(ledger, exp.id);
+    ledger.activity.unshift({
+      id: `act_${Date.now()}`,
+      summary: `已结清单笔账单「${exp.title || ''}」`,
+      timestamp: new Date().toISOString().slice(0, 10),
+    });
+    $('#expense-detail-modal').classList.add('hidden');
+    showToast('已标记为已结清');
+    persistLedger(ledger);
+  });
+
+  $('#detail-unsettle-exp-btn')?.addEventListener('click', () => {
+    unsettleSingleExpense(ledger, exp.id);
+    ledger.activity.unshift({
+      id: `act_${Date.now()}`,
+      summary: `撤回了「${exp.title || ''}」的结清状态`,
+      timestamp: new Date().toISOString().slice(0, 10),
+    });
+    $('#expense-detail-modal').classList.add('hidden');
+    showToast('已恢复为未结清');
+    persistLedger(ledger);
+  });
+
+  $('#detail-edit-exp-btn')?.addEventListener('click', () => {
+    $('#expense-detail-modal').classList.add('hidden');
+    openExpenseModal(exp.id);
+  });
+
+  $('#detail-del-exp-btn')?.addEventListener('click', () => {
+    $('#expense-detail-modal').classList.add('hidden');
+    softDeleteExpense(exp.id);
+  });
+
+  $('#expense-detail-modal').classList.remove('hidden');
 }
 
 function renderExpensesTab(ledger) {
@@ -860,7 +987,7 @@ function renderExpensesTab(ledger) {
       ${
         filteredUnsettled.length === 0
           ? `<p class="text-muted" style="padding:12px 0;font-size:13px">当前没有未结清账单。</p>`
-          : filteredUnsettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')
+          : `<div class="expense-list-group">${filteredUnsettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')}</div>`
       }
     `;
   }
@@ -870,7 +997,7 @@ function renderExpensesTab(ledger) {
       ${
         filteredSettled.length === 0
           ? `<p class="text-muted" style="padding:12px 0;font-size:13px">暂无已结清记录。</p>`
-          : filteredSettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')
+          : `<div class="expense-list-group">${filteredSettled.map((e) => renderExpenseCard(ledger, e, memberMap, uid)).join('')}</div>`
       }
     `;
   }
@@ -902,40 +1029,10 @@ function renderExpensesTab(ledger) {
     input.setSelectionRange(input.value.length, input.value.length);
   });
 
-  $('#tab-content').querySelectorAll('[data-settle-exp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const exp = ledger.expenses.find((e) => e.id === btn.dataset.settleExp);
-      settleSingleExpense(ledger, btn.dataset.settleExp);
-      ledger.activity.unshift({
-        id: `act_${Date.now()}`,
-        summary: `已结清单笔账单「${exp?.title || ''}」`,
-        timestamp: new Date().toISOString().slice(0, 10),
-      });
-      showToast('已标记为已结清');
-      persistLedger(ledger);
+  $('#tab-content').querySelectorAll('[data-open-exp-detail]').forEach((row) => {
+    row.addEventListener('click', () => {
+      openExpenseDetailModal(ledger, row.dataset.openExpDetail);
     });
-  });
-
-  $('#tab-content').querySelectorAll('[data-unsettle-exp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const exp = ledger.expenses.find((e) => e.id === btn.dataset.unsettleExp);
-      unsettleSingleExpense(ledger, btn.dataset.unsettleExp);
-      ledger.activity.unshift({
-        id: `act_${Date.now()}`,
-        summary: `撤回了「${exp?.title || ''}」的结清状态`,
-        timestamp: new Date().toISOString().slice(0, 10),
-      });
-      showToast('已恢复为未结清');
-      persistLedger(ledger);
-    });
-  });
-
-  $('#tab-content').querySelectorAll('[data-edit-exp]').forEach((btn) => {
-    btn.addEventListener('click', () => openExpenseModal(btn.dataset.editExp));
-  });
-
-  $('#tab-content').querySelectorAll('[data-del-exp]').forEach((btn) => {
-    btn.addEventListener('click', () => softDeleteExpense(btn.dataset.delExp));
   });
 }
 
@@ -2243,6 +2340,12 @@ async function init() {
 
   $('#pwa-guide-btn').addEventListener('click', () => $('#pwa-modal').classList.remove('hidden'));
   $('#close-pwa-modal').addEventListener('click', () => $('#pwa-modal').classList.add('hidden'));
+  $('#close-exp-detail-modal').addEventListener('click', () => $('#expense-detail-modal').classList.add('hidden'));
+  $('#expense-detail-modal').addEventListener('click', (ev) => {
+    if (ev.target === $('#expense-detail-modal')) {
+      $('#expense-detail-modal').classList.add('hidden');
+    }
+  });
 
   if ('serviceWorker' in navigator) {
     let refreshed = false;
@@ -2253,7 +2356,7 @@ async function init() {
       window.location.reload();
     });
     navigator.serviceWorker
-      .register('./sw.js?v=19')
+      .register('./sw.js?v=20')
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});

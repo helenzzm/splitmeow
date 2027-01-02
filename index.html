@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./src/styles.css?v=19" />
+  <link rel="stylesheet" href="./src/styles.css?v=20" />
 </head>
 <body>
   <div class="app-container">
@@ -513,7 +513,21 @@
     </div>
   </div>
 
+  <!-- Transaction Detail Modal -->
+  <div id="expense-detail-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <div id="exp-detail-icon"></div>
+          <h3 id="exp-detail-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">账单详情</h3>
+        </div>
+        <button id="close-exp-detail-modal" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+      <div id="exp-detail-body"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
-  <script type="module" src="./src/app.js?v=19"></script>
+  <script type="module" src="./src/app.js?v=20"></script>
 </body>
 </html>
